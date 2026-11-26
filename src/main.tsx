@@ -1,0 +1,40 @@
+import { render } from 'preact'
+import { useEffect, useState } from 'preact/hooks'
+import { Library } from './library/Library'
+import { Reader } from './reader/Reader'
+import './styles.css'
+import { applyThemeVars, loadSettings } from './reader/settings'
+
+loadSettings().then(applyThemeVars)
+
+const parse = () => {
+  const m = location.hash.match(/^#\/livre\/([0-9a-f]+)/)
+  return m ? m[1] : null
+}
+
+function App() {
+  const [bookId, setBookId] = useState<string | null>(parse)
+  useEffect(() => {
+    const on = () => setBookId(parse())
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
+  // Demande au navigateur de ne pas effacer la bibliothèque en cas de manque de place
+  useEffect(() => {
+    navigator.storage?.persist?.().catch(() => {})
+  }, [])
+  if (bookId)
+    return (
+      <Reader
+        key={bookId}
+        bookId={bookId}
+        onClose={() => {
+          if (history.length > 1 && location.hash.startsWith('#/livre/')) history.back()
+          else location.hash = ''
+        }}
+      />
+    )
+  return <Library onOpen={(id) => (location.hash = `#/livre/${id}`)} />
+}
+
+render(<App />, document.getElementById('app')!)

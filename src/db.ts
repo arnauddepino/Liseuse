@@ -1,0 +1,129 @@
+import { openDB, type IDBPDatabase } from 'idb'
+
+/** Un livre de la bibliothèque. Les champs datés servent à la future synchronisation. */
+export interface BookRecord {
+  id: string // SHA-1 du fichier (16 premiers caractères), identique d'un appareil à l'autre
+  title: string
+  author: string
+  format: string
+  size: number
+  addedAt: number
+  updatedAt: number
+  lastReadAt: number
+  progress: number // 0..1
+  cfi?: string // position de lecture
+  positionAt?: number // date de la dernière position (pour départager entre appareils)
+  finished?: boolean
+  deleted?: boolean
+}
+
+export type AnnotationKind = 'highlight' | 'bookmark'
+export type HighlightStyle = 'highlight' | 'underline' | 'squiggly' | 'strikethrough'
+
+export interface AnnotationRecord {
+  id: string
+  bookId: string
+  kind: AnnotationKind
+  cfi: string
+  text: string
+  color: string // nom de couleur : yellow, green, blue, pink, purple
+  style: HighlightStyle
+  note: string
+  chapter: string
+  progress: number
+  createdAt: number
+  updatedAt: number
+  deleted?: boolean
+}
+
+interface Schema {
+  books: { key: string; value: BookRecord }
+  files: { key: string; value: Blob }
+  covers: { key: string; value: Blob }
+  annotations: { key: string; value: AnnotationRecord; indexes: { byBook: string } }
+  kv: { key: string; value: unknown }
+}
+
+let dbp: Promise<IDBPDatabase<Schema>> | null = null
+
+export const db = () =>
+  (dbp ??= openDB<Schema>('liseuse', 1, {
+    upgrade(d) {
+      d.createObjectStore('books', { keyPath: 'id' })
+      d.createObjectStore('files')
+      d.createObjectStore('covers')
+      const a = d.createObjectStore('annotations', { keyPath: 'id' })
+      a.createIndex('byBook', 'bookId')
+      d.createObjectStore('kv')
+    },
+  }))
+
+export const uid = () =>
+  (crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`)
+
+export async function sha1Id(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer()
+  const hash = await crypto.subtle.digest('SHA-1', buf)
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16)
+}
+
+export const Books = {
+  async all(): Promise<BookRecord[]> {
+    return (await (await db()).getAll('books')).filter((b) => !b.deleted)
+  },
+  async get(id: string) {
+    return (await db()).get('books', id)
+  },
+  async put(b: BookRecord) {
+    await (await db()).put('books', b)
+  },
+  async file(id: string) {
+    return (await db()).get('files', id)
+  },
+  async cover(id: string) {
+    return (await db()).get('covers', id)
+  },
+  async savePosition(id: string, cfi: string, progress: number) {
+    const d = await db()
+    const b = await d.get('books', id)
+    if (!b) return
+    const now = Date.now()
+    await d.put('books', { ...b, cfi, progress, positionAt: now, lastReadAt: now, updatedAt: now })
+  },
+  async remove(id: string) {
+    const d = await db()
+    const b = await d.get('books', id)
+    const tx = d.transaction(['books', 'files', 'covers', 'annotations'], 'readwrite')
+    if (b) await tx.objectStore('books').put({ ...b, deleted: true, updatedAt: Date.now() })
+    await tx.objectStore('files').delete(id)
+    await tx.objectStore('covers').delete(id)
+    const idx = tx.objectStore('annotations').index('byBook')
+    for (const a of await idx.getAll(id)) {
+      await tx.objectStore('annotations').put({ ...a, deleted: true, updatedAt: Date.now() })
+    }
+    await tx.done
+  },
+}
+
+export const Annotations = {
+  async forBook(bookId: string): Promise<AnnotationRecord[]> {
+    const list = await (await db()).getAllFromIndex('annotations', 'byBook', bookId)
+    return list.filter((a) => !a.deleted)
+  },
+  async put(a: AnnotationRecord) {
+    await (await db()).put('annotations', { ...a, updatedAt: Date.now() })
+  },
+  async remove(a: AnnotationRecord) {
+    await (await db()).put('annotations', { ...a, deleted: true, updatedAt: Date.now() })
+  },
+}
+
+export const KV = {
+  async get<T>(key: string, fallback: T): Promise<T> {
+    const v = await (await db()).get('kv', key)
+    return (v as T) ?? fallback
+  },
+  async set(key: string, value: unknown) {
+    await (await db()).put('kv', value, key)
+  },
+}

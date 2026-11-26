@@ -1,0 +1,170 @@
+import literataN from '@fontsource-variable/literata/files/literata-latin-wght-normal.woff2?url'
+import literataI from '@fontsource-variable/literata/files/literata-latin-wght-italic.woff2?url'
+import literataExtN from '@fontsource-variable/literata/files/literata-latin-ext-wght-normal.woff2?url'
+import ssN from '@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2?url'
+import ssI from '@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-italic.woff2?url'
+import ahN from '@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-normal.woff2?url'
+import ahI from '@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-italic.woff2?url'
+import ahB from '@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-normal.woff2?url'
+import { KV } from '../db'
+
+export type TapAction = 'prev' | 'next' | 'menu' | 'none'
+export type ThemeId = 'day' | 'paper' | 'sepia' | 'night' | 'black'
+
+export interface ReaderSettings {
+  theme: ThemeId
+  font: string // 'publisher' | 'literata' | 'source-serif' | 'atkinson' | 'georgia' | 'system-sans'
+  fontSize: number // pourcentage
+  lineHeight: number
+  paragraphSpacing: number // em
+  indent: number // em, -1 = celui du livre
+  justify: boolean
+  hyphenate: boolean
+  publisherStyles: boolean
+  marginH: number // px
+  marginV: number // px
+  maxWidth: number // px, largeur maximale d'une colonne
+  columns: 'auto' | '1' | '2'
+  flow: 'paginated' | 'scrolled'
+  animated: boolean
+  brightness: number // 0.2 .. 1
+  keepAwake: boolean
+  tapLeft: TapAction
+  tapCenter: TapAction
+  tapRight: TapAction
+  tapAllNext: boolean // une main : tout l'écran avance, sauf le bord gauche
+  brightnessGesture: boolean
+  volumeKeys: boolean
+  showClock: boolean
+  showBattery: boolean
+  showChapter: boolean
+  showPages: boolean
+  showPercent: boolean
+  showTimeLeft: boolean
+}
+
+export const DEFAULTS: ReaderSettings = {
+  theme: 'sepia',
+  font: 'literata',
+  fontSize: 100,
+  lineHeight: 1.5,
+  paragraphSpacing: 0.4,
+  indent: 1.5,
+  justify: true,
+  hyphenate: true,
+  publisherStyles: false,
+  marginH: 24,
+  marginV: 36,
+  maxWidth: 720,
+  columns: 'auto',
+  flow: 'paginated',
+  animated: true,
+  brightness: 1,
+  keepAwake: true,
+  tapLeft: 'prev',
+  tapCenter: 'menu',
+  tapRight: 'next',
+  tapAllNext: false,
+  brightnessGesture: true,
+  volumeKeys: true,
+  showClock: true,
+  showBattery: true,
+  showChapter: true,
+  showPages: true,
+  showPercent: true,
+  showTimeLeft: true,
+}
+
+export const THEMES: Record<ThemeId, { label: string; bg: string; fg: string; link: string; ui: string; dark: boolean }> = {
+  day: { label: 'Jour', bg: '#FFFFFF', fg: '#1D1D1D', link: '#1F5FA8', ui: '#F3F2EF', dark: false },
+  paper: { label: 'Papier', bg: '#EFEDE8', fg: '#262626', link: '#2F5E8E', ui: '#E4E1DA', dark: false },
+  sepia: { label: 'Sépia', bg: '#F5EDDC', fg: '#3A2E1F', link: '#8C5A14', ui: '#EADFC8', dark: false },
+  night: { label: 'Nuit', bg: '#1E1D1B', fg: '#CFC9BD', link: '#D9B26A', ui: '#2A2826', dark: true },
+  black: { label: 'Noir', bg: '#000000', fg: '#A9A49B', link: '#C8A35E', ui: '#111111', dark: true },
+}
+
+export const FONTS: { id: string; label: string; family: string }[] = [
+  { id: 'publisher', label: 'Du livre', family: '' },
+  { id: 'literata', label: 'Literata', family: "'Literata Liseuse', Georgia, serif" },
+  { id: 'source-serif', label: 'Source Serif', family: "'Source Serif Liseuse', Georgia, serif" },
+  { id: 'georgia', label: 'Georgia', family: 'Georgia, serif' },
+  { id: 'atkinson', label: 'Atkinson', family: "'Atkinson Liseuse', system-ui, sans-serif" },
+  { id: 'system-sans', label: 'Sans serif', family: 'system-ui, -apple-system, Roboto, sans-serif' },
+]
+
+export const HIGHLIGHT_COLORS: Record<string, { label: string; color: string }> = {
+  yellow: { label: 'Jaune', color: '#F4D03F' },
+  green: { label: 'Vert', color: '#7BC67E' },
+  blue: { label: 'Bleu', color: '#6FA8DC' },
+  pink: { label: 'Rose', color: '#F08CB4' },
+  purple: { label: 'Violet', color: '#B48CDB' },
+}
+
+const abs = (u: string) => new URL(u, location.href).href
+
+const fontFaces = () => `
+@font-face { font-family: 'Literata Liseuse'; font-style: normal; font-weight: 200 900; src: url(${abs(literataN)}) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Literata Liseuse'; font-style: normal; font-weight: 200 900; src: url(${abs(literataExtN)}) format('woff2'); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: 'Literata Liseuse'; font-style: italic; font-weight: 200 900; src: url(${abs(literataI)}) format('woff2'); }
+@font-face { font-family: 'Source Serif Liseuse'; font-style: normal; font-weight: 200 900; src: url(${abs(ssN)}) format('woff2'); }
+@font-face { font-family: 'Source Serif Liseuse'; font-style: italic; font-weight: 200 900; src: url(${abs(ssI)}) format('woff2'); }
+@font-face { font-family: 'Atkinson Liseuse'; font-style: normal; font-weight: 400; src: url(${abs(ahN)}) format('woff2'); }
+@font-face { font-family: 'Atkinson Liseuse'; font-style: italic; font-weight: 400; src: url(${abs(ahI)}) format('woff2'); }
+@font-face { font-family: 'Atkinson Liseuse'; font-style: normal; font-weight: 700; src: url(${abs(ahB)}) format('woff2'); }
+`
+
+/**
+ * Feuilles de style injectées dans le livre. La première passe avant le CSS de l'éditeur,
+ * la seconde après : on choisit selon « respecter la mise en page du livre ».
+ */
+export function bookCSS(s: ReaderSettings): [string, string] {
+  const t = THEMES[s.theme]
+  const family = FONTS.find((f) => f.id === s.font)?.family ?? ''
+  const imp = s.publisherStyles ? '' : ' !important'
+  const base = `
+${fontFaces()}
+@namespace epub "http://www.idpf.org/2007/ops";
+html { color-scheme: ${t.dark ? 'dark' : 'light'}; }
+html, body { background: ${t.bg} !important; color: ${t.fg} !important; }
+body { font-size: ${s.fontSize}% !important; }
+a:link, a:visited { color: ${t.link} !important; }
+pre { white-space: pre-wrap !important; }
+img, svg, video { max-width: 100%; height: auto; object-fit: contain; }
+${t.dark ? 'img { filter: brightness(0.85); }' : ''}
+aside[epub|type~="endnote"], aside[epub|type~="footnote"], aside[epub|type~="note"], aside[epub|type~="rearnote"] { display: none; }
+::selection { background: ${t.dark ? 'rgba(217,178,106,0.45)' : 'rgba(140,90,20,0.25)'}; }
+`
+  const layout = `
+${family ? `body, p, li, blockquote, dd, div, span, td { font-family: ${family}${imp}; }` : ''}
+body *:not(h1):not(h2):not(h3):not(h4) { color: inherit${imp}; }
+p, li, blockquote, dd {
+  line-height: ${s.lineHeight}${imp};
+  text-align: ${s.justify ? 'justify' : 'start'}${imp};
+  -webkit-hyphens: ${s.hyphenate ? 'auto' : 'manual'}; hyphens: ${s.hyphenate ? 'auto' : 'manual'};
+  -webkit-hyphenate-limit-before: 3; -webkit-hyphenate-limit-after: 2; hyphenate-limit-chars: 6 3 2;
+  widows: 2; orphans: 2;
+}
+body { padding: 0${imp}; }
+p { margin-top: 0${imp}; margin-bottom: ${s.paragraphSpacing}em${imp}; margin-left: 0${imp}; margin-right: 0${imp};
+  ${s.indent >= 0 ? `text-indent: ${s.indent}em${imp};` : ''} }
+h1 + p, h2 + p, h3 + p, hr + p { text-indent: 0${imp}; }
+[align="left"] { text-align: left; } [align="right"] { text-align: right; }
+[align="center"] { text-align: center; } [align="justify"] { text-align: justify; }
+`
+  // Mise en page du livre respectée : nos réglages passent avant son CSS (il a le dernier mot).
+  return s.publisherStyles ? [base + layout, ''] : [base, layout]
+}
+
+export const loadSettings = () => KV.get<ReaderSettings>('settings', DEFAULTS).then((s) => ({ ...DEFAULTS, ...s }))
+export const saveSettings = (s: ReaderSettings) => KV.set('settings', s)
+
+/** Couleurs de l'interface (bibliothèque comprise) alignées sur le thème de lecture. */
+export function applyThemeVars(s: ReaderSettings) {
+  const t = THEMES[s.theme]
+  const root = document.documentElement
+  root.style.setProperty('--book-bg', t.bg)
+  root.style.setProperty('--book-fg', t.fg)
+  root.style.setProperty('--book-ui', t.ui)
+  root.dataset.dark = t.dark ? '1' : '0'
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.ui)
+}

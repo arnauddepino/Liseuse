@@ -1,0 +1,762 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import '../foliate/view.js'
+import type { View } from '../foliate/view.js'
+import { Overlayer } from '../foliate/overlayer.js'
+import { Annotations, Books, KV, uid, type AnnotationRecord, type BookRecord } from '../db'
+import {
+  HIGHLIGHT_COLORS,
+  THEMES,
+  applyThemeVars,
+  bookCSS,
+  loadSettings,
+  saveSettings,
+  type ReaderSettings,
+  type TapAction,
+} from './settings'
+import { SettingsSheet } from './SettingsSheet'
+import { SidePanel, type PanelTab } from './SidePanel'
+import { AnnotationPopup, NoteEditor, SelectionPopup, type Selection } from './Popups'
+
+export interface Loc {
+  cfi: string
+  fraction: number
+  tocLabel: string
+  tocHref?: string
+  sectionIndex: number
+  page: number
+  pages: number
+  location?: { current: number; next: number; total: number }
+  range?: Range
+}
+
+interface Speed {
+  secPerPage: number
+  secPerLoc: number
+}
+
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
+
+const fmtMinutes = (min: number) => {
+  if (!isFinite(min) || min <= 0) return ''
+  if (min < 1) return '< 1 min'
+  if (min < 60) return `${Math.round(min)} min`
+  const h = Math.floor(min / 60)
+  return `${h} h ${String(Math.round(min % 60)).padStart(2, '0')}`
+}
+
+export function Reader({ bookId, onClose }: { bookId: string; onClose: () => void }) {
+  const host = useRef<HTMLDivElement>(null)
+  const viewRef = useRef<View | null>(null)
+  const [settings, setSettingsState] = useState<ReaderSettings | null>(null)
+  const settingsRef = useRef<ReaderSettings | null>(null)
+  const [record, setRecord] = useState<BookRecord | null>(null)
+  const [loc, setLoc] = useState<Loc | null>(null)
+  const locRef = useRef<Loc | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [chrome, setChrome] = useState(false)
+  const [panel, setPanel] = useState<PanelTab | null>(null)
+  const [sheet, setSheet] = useState(false)
+  const [selection, setSelection] = useState<Selection | null>(null)
+  const [activeAnn, setActiveAnn] = useState<{ ann: AnnotationRecord; rect: DOMRect } | null>(null)
+  const [noteEdit, setNoteEdit] = useState<AnnotationRecord | null>(null)
+  const [anns, setAnns] = useState<AnnotationRecord[]>([])
+  const annsRef = useRef<Map<string, AnnotationRecord>>(new Map())
+  const [clock, setClock] = useState(() => new Date())
+  const [battery, setBattery] = useState<{ level: number; charging: boolean } | null>(null)
+  const [brightnessHint, setBrightnessHint] = useState<number | null>(null)
+  const ignoreTapUntil = useRef(0)
+  const speed = useRef<Speed>({ secPerPage: 0, secPerLoc: 0 })
+  const lastTurn = useRef<{ t: number; loc: number; page: number } | null>(null)
+
+  // ------------------------------------------------------------------ réglages
+
+  const applySettings = useCallback((s: ReaderSettings) => {
+    const view = viewRef.current
+    const theme = THEMES[s.theme]
+    applyThemeVars(s)
+    if (!view?.renderer) return
+    const r = view.renderer
+    r.setAttribute('flow', s.flow)
+    r.setAttribute('margin', `${s.marginV}px`)
+    r.setAttribute('max-inline-size', `${s.maxWidth}px`)
+    r.setAttribute('max-column-count', s.columns === '1' ? '1' : '2')
+    const w = host.current?.clientWidth || window.innerWidth
+    r.setAttribute('gap', `${clamp(((2 * s.marginH) / w) * 100, 0, 30).toFixed(2)}%`)
+    if (s.animated) r.setAttribute('animated', '')
+    else r.removeAttribute('animated')
+    r.setStyles?.(bookCSS(s))
+    view.style.setProperty('--overlayer-highlight-opacity', theme.dark ? '0.4' : '0.35')
+    view.style.setProperty('--overlayer-highlight-blend-mode', theme.dark ? 'screen' : 'multiply')
+  }, [])
+
+  const setSettings = useCallback(
+    (s: ReaderSettings) => {
+      settingsRef.current = s
+      setSettingsState(s)
+      saveSettings(s)
+      applySettings(s)
+    },
+    [applySettings],
+  )
+
+  // ------------------------------------------------------------------ navigation
+
+  const turn = useCallback((dir: 'prev' | 'next') => {
+    const v = viewRef.current
+    if (!v) return
+    if (dir === 'next') v.next()
+    else v.prev()
+  }, [])
+
+  const doTap = useCallback(
+    (x: number) => {
+      const s = settingsRef.current
+      if (!s) return
+      if (chromeRef.current || panelRef.current || sheetRef.current) {
+        setChrome(false)
+        setPanel(null)
+        setSheet(false)
+        return
+      }
+      const w = window.innerWidth
+      const zone = x < w * 0.3 ? 'left' : x > w * 0.7 ? 'right' : 'center'
+      let action: TapAction
+      if (s.tapAllNext) action = x < w * 0.2 ? 'prev' : zone === 'center' && x > w * 0.4 && x < w * 0.6 ? 'menu' : 'next'
+      else action = zone === 'left' ? s.tapLeft : zone === 'right' ? s.tapRight : s.tapCenter
+      if (action === 'menu') setChrome(true)
+      else if (action === 'prev' || action === 'next') turn(action)
+    },
+    [turn],
+  )
+
+  const chromeRef = useRef(false)
+  const panelRef = useRef<PanelTab | null>(null)
+  const sheetRef = useRef(false)
+  chromeRef.current = chrome
+  panelRef.current = panel
+  sheetRef.current = sheet
+
+  // ------------------------------------------------------------------ annotations
+
+  const refreshAnns = useCallback(async () => {
+    const list = await Annotations.forBook(bookId)
+    annsRef.current = new Map(list.map((a) => [a.cfi, a]))
+    setAnns(list)
+    return list
+  }, [bookId])
+
+  const drawAll = useCallback(async () => {
+    const v = viewRef.current
+    if (!v) return
+    for (const a of annsRef.current.values()) {
+      if (a.kind === 'highlight') await v.addAnnotation({ value: a.cfi }).catch(() => {})
+    }
+  }, [])
+
+  const saveAnn = useCallback(
+    async (a: AnnotationRecord) => {
+      await Annotations.put(a)
+      await refreshAnns()
+      if (a.kind === 'highlight') await viewRef.current?.addAnnotation({ value: a.cfi }).catch(() => {})
+    },
+    [refreshAnns],
+  )
+
+  const deleteAnn = useCallback(
+    async (a: AnnotationRecord) => {
+      await Annotations.remove(a)
+      if (a.kind === 'highlight') await viewRef.current?.deleteAnnotation({ value: a.cfi }).catch(() => {})
+      await refreshAnns()
+    },
+    [refreshAnns],
+  )
+
+  const createHighlight = useCallback(
+    async (sel: Selection, color: string, style: AnnotationRecord['style'] = 'highlight', openNote = false) => {
+      const existing = annsRef.current.get(sel.cfi)
+      const now = Date.now()
+      const a: AnnotationRecord = existing
+        ? { ...existing, color, style, kind: 'highlight' }
+        : {
+            id: uid(),
+            bookId,
+            kind: 'highlight',
+            cfi: sel.cfi,
+            text: sel.text,
+            color,
+            style,
+            note: '',
+            chapter: locRef.current?.tocLabel ?? '',
+            progress: locRef.current?.fraction ?? 0,
+            createdAt: now,
+            updatedAt: now,
+          }
+      await saveAnn(a)
+      sel.doc.getSelection()?.removeAllRanges()
+      setSelection(null)
+      if (openNote) setNoteEdit(a)
+    },
+    [bookId, saveAnn],
+  )
+
+  // ------------------------------------------------------------------ signets
+
+  const bookmarkHere = useMemo(() => {
+    if (!loc?.range) return null
+    const v = viewRef.current
+    if (!v) return null
+    for (const a of anns) {
+      if (a.kind !== 'bookmark') continue
+      try {
+        const { index, anchor } = v.resolveCFI(a.cfi)
+        if (index !== loc.sectionIndex) continue
+        const doc = loc.range.startContainer.ownerDocument
+        if (!doc) continue
+        const r = anchor(doc)
+        if (loc.range.isPointInRange(r.startContainer, r.startOffset)) return a
+      } catch {
+        /* position illisible */
+      }
+    }
+    return null
+  }, [anns, loc])
+
+  const toggleBookmark = useCallback(async () => {
+    const l = locRef.current
+    if (!l) return
+    if (bookmarkHere) {
+      await deleteAnn(bookmarkHere)
+      return
+    }
+    const now = Date.now()
+    await saveAnn({
+      id: uid(),
+      bookId,
+      kind: 'bookmark',
+      cfi: l.cfi,
+      text: (l.range?.toString() ?? '').replace(/\s+/g, ' ').trim().slice(0, 140),
+      color: 'yellow',
+      style: 'highlight',
+      note: '',
+      chapter: l.tocLabel,
+      progress: l.fraction,
+      createdAt: now,
+      updatedAt: now,
+    })
+  }, [bookId, bookmarkHere, deleteAnn, saveAnn])
+
+  // ------------------------------------------------------------------ ouverture du livre
+
+  useEffect(() => {
+    let cancelled = false
+    let view: View | null = null
+    ;(async () => {
+      const s = await loadSettings()
+      settingsRef.current = s
+      setSettingsState(s)
+      applySettings(s)
+      const rec = await Books.get(bookId)
+      const file = await Books.file(bookId)
+      if (!rec || !file) {
+        setError('Livre introuvable.')
+        return
+      }
+      setRecord(rec)
+      speed.current = await KV.get<Speed>('speed', { secPerPage: 0, secPerLoc: 0 })
+      await refreshAnns()
+      if (cancelled) return
+      view = document.createElement('foliate-view') as View
+      viewRef.current = view
+      host.current!.append(view)
+      try {
+        await view.open(file)
+      } catch (e) {
+        setError(`Impossible d'ouvrir ce livre : ${(e as Error).message}`)
+        return
+      }
+      view.addEventListener('relocate', onRelocate as EventListener)
+      view.addEventListener('load', onLoad as EventListener)
+      view.addEventListener('draw-annotation', onDraw as EventListener)
+      view.addEventListener('show-annotation', onShowAnn as EventListener)
+      view.addEventListener('create-overlay', () => drawAll())
+      view.addEventListener('external-link', (e: Event) => {
+        e.preventDefault()
+        window.open((e as CustomEvent).detail.a.href, '_blank', 'noopener')
+      })
+      applySettings(settingsRef.current!)
+      document.title = rec.title
+      await view.init({ lastLocation: rec.cfi, showTextStart: !rec.cfi })
+    })()
+    return () => {
+      cancelled = true
+      view?.close()
+      view?.remove()
+      viewRef.current = null
+      document.title = 'Liseuse'
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookId])
+
+  const saveTimer = useRef<number>()
+  function onRelocate(e: CustomEvent) {
+    const d = e.detail
+    const r = viewRef.current?.renderer
+    const sectionIndex = r?.getContents?.()[0]?.index ?? d.section?.current ?? 0
+    const pages = Math.max(1, (r?.pages ?? 3) - 2)
+    const page = clamp(r?.page ?? 1, 1, pages)
+    const l: Loc = {
+      cfi: d.cfi,
+      fraction: d.fraction ?? 0,
+      tocLabel: d.tocItem?.label?.trim() ?? '',
+      tocHref: d.tocItem?.href,
+      sectionIndex,
+      page,
+      pages,
+      location: d.location,
+      range: d.range,
+    }
+    // vitesse de lecture : temps passé sur chaque page lue en avançant
+    const now = Date.now()
+    const prev = lastTurn.current
+    if (prev && l.location && (l.location.current > prev.loc || (l.page > prev.page && l.location.current >= prev.loc))) {
+      const dt = (now - prev.t) / 1000
+      if (dt > 2 && dt < 300) {
+        const sp = speed.current
+        sp.secPerPage = sp.secPerPage ? sp.secPerPage * 0.85 + dt * 0.15 : dt
+        const dl = l.location.current - prev.loc
+        if (dl > 0) {
+          const perLoc = dt / dl
+          sp.secPerLoc = sp.secPerLoc ? sp.secPerLoc * 0.85 + perLoc * 0.15 : perLoc
+        }
+        KV.set('speed', sp)
+      }
+    }
+    lastTurn.current = { t: now, loc: l.location?.current ?? 0, page: l.page }
+    locRef.current = l
+    setLoc(l)
+    setSelection(null)
+    setActiveAnn(null)
+    window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => {
+      if (l.cfi) Books.savePosition(bookId, l.cfi, l.fraction)
+    }, 800)
+  }
+
+  function onDraw(e: CustomEvent) {
+    const { draw, annotation } = e.detail
+    const a = annsRef.current.get(annotation.value)
+    if (!a) return
+    const color = HIGHLIGHT_COLORS[a.color]?.color ?? '#F4D03F'
+    const fn =
+      a.style === 'underline'
+        ? Overlayer.underline
+        : a.style === 'squiggly'
+          ? Overlayer.squiggly
+          : a.style === 'strikethrough'
+            ? Overlayer.strikethrough
+            : Overlayer.highlight
+    draw(fn, { color, width: 2 })
+  }
+
+  function frameRect(doc: Document) {
+    const fe = doc.defaultView?.frameElement as HTMLElement | null
+    return fe?.getBoundingClientRect() ?? new DOMRect()
+  }
+
+  function onShowAnn(e: CustomEvent) {
+    ignoreTapUntil.current = Date.now() + 400
+    const { value, range } = e.detail
+    const a = annsRef.current.get(value)
+    if (!a || !range) return
+    const doc = (range as Range).startContainer.ownerDocument!
+    const fr = frameRect(doc)
+    const rr = (range as Range).getBoundingClientRect()
+    setSelection(null)
+    setActiveAnn({ ann: a, rect: new DOMRect(fr.left + rr.left, fr.top + rr.top, rr.width, rr.height) })
+  }
+
+  function onLoad(e: CustomEvent) {
+    const { doc, index } = e.detail as { doc: Document; index: number }
+    const v = viewRef.current
+
+    // Sélection de texte → menu de surlignage
+    let selTimer: number | undefined
+    const checkSelection = () => {
+      const sel = doc.getSelection()
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelection((cur) => (cur && cur.doc === doc ? null : cur))
+        return
+      }
+      const range = sel.getRangeAt(0)
+      const text = sel.toString().replace(/\s+/g, ' ').trim()
+      if (!text || !v) return
+      const fr = frameRect(doc)
+      const rr = range.getBoundingClientRect()
+      setActiveAnn(null)
+      setSelection({
+        doc,
+        index,
+        range,
+        text,
+        cfi: v.getCFI(index, range),
+        rect: new DOMRect(fr.left + rr.left, fr.top + rr.top, rr.width, rr.height),
+      })
+    }
+    doc.addEventListener('pointerup', () => window.setTimeout(checkSelection, 20))
+    doc.addEventListener('selectionchange', () => {
+      window.clearTimeout(selTimer)
+      selTimer = window.setTimeout(checkSelection, 350)
+    })
+
+    // Tap : zones de l'écran
+    doc.addEventListener('click', (ev: MouseEvent) => {
+      const target = ev.target as Element | null
+      if (target?.closest?.('a[href]')) return
+      const sel = doc.getSelection()
+      if (sel && !sel.isCollapsed) return
+      const x = frameRect(doc).left + ev.clientX
+      window.setTimeout(() => {
+        if (Date.now() < ignoreTapUntil.current) return
+        doTap(x)
+      }, 0)
+    })
+
+    // Glissement vertical sur le bord gauche : luminosité (mode pages)
+    let bright: { y: number; start: number; active: boolean } | null = null
+    doc.addEventListener(
+      'touchstart',
+      (ev: TouchEvent) => {
+        const s = settingsRef.current
+        if (!s?.brightnessGesture || s.flow !== 'paginated' || ev.touches.length !== 1) return
+        const t = ev.touches[0]
+        const x = frameRect(doc).left + t.clientX
+        if (x < window.innerWidth * 0.12) bright = { y: t.clientY, start: s.brightness, active: false }
+      },
+      { capture: true, passive: true },
+    )
+    doc.addEventListener(
+      'touchmove',
+      (ev: TouchEvent) => {
+        if (!bright) return
+        const t = ev.touches[0]
+        const dy = bright.y - t.clientY
+        if (!bright.active && Math.abs(dy) < 12) return
+        bright.active = true
+        ev.preventDefault()
+        ev.stopImmediatePropagation()
+        const s = settingsRef.current!
+        const b = clamp(bright.start + dy / (window.innerHeight * 0.8), 0.15, 1)
+        settingsRef.current = { ...s, brightness: b }
+        setSettingsState(settingsRef.current)
+        setBrightnessHint(b)
+      },
+      { capture: true, passive: false },
+    )
+    doc.addEventListener(
+      'touchend',
+      (ev: TouchEvent) => {
+        if (bright?.active) {
+          ev.stopImmediatePropagation()
+          ignoreTapUntil.current = Date.now() + 400
+          saveSettings(settingsRef.current!)
+          window.setTimeout(() => setBrightnessHint(null), 600)
+        }
+        bright = null
+      },
+      { capture: true },
+    )
+
+    doc.addEventListener('keydown', onKey)
+  }
+
+  // ------------------------------------------------------------------ clavier, veille, horloge, batterie
+
+  const onKey = useCallback(
+    (e: KeyboardEvent) => {
+      const v = viewRef.current
+      if (!v) return
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      switch (e.key) {
+        case 'ArrowLeft':
+          v.goLeft()
+          break
+        case 'ArrowRight':
+          v.goRight()
+          break
+        case 'ArrowUp':
+        case 'PageUp':
+          if (settingsRef.current?.flow === 'paginated') v.prev()
+          else return
+          break
+        case 'ArrowDown':
+        case 'PageDown':
+        case ' ':
+          if (settingsRef.current?.flow === 'paginated' || e.key !== ' ') v.next()
+          else return
+          break
+        case 'AudioVolumeDown':
+          if (settingsRef.current?.volumeKeys) v.next()
+          else return
+          break
+        case 'AudioVolumeUp':
+          if (settingsRef.current?.volumeKeys) v.prev()
+          else return
+          break
+        case 'Escape':
+          setChrome(false)
+          setPanel(null)
+          setSheet(false)
+          setSelection(null)
+          break
+        default:
+          return
+      }
+      e.preventDefault()
+    },
+    [],
+  )
+
+  useEffect(() => {
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onKey])
+
+  useEffect(() => {
+    const t = window.setInterval(() => setClock(new Date()), 20_000)
+    const nav = navigator as Navigator & { getBattery?: () => Promise<any> }
+    let bat: any
+    const upd = () => bat && setBattery({ level: bat.level, charging: bat.charging })
+    nav.getBattery?.().then((b) => {
+      bat = b
+      upd()
+      b.addEventListener('levelchange', upd)
+      b.addEventListener('chargingchange', upd)
+    })
+    return () => window.clearInterval(t)
+  }, [])
+
+  useEffect(() => {
+    if (!settings?.keepAwake || !('wakeLock' in navigator)) return
+    let lock: any = null
+    const acquire = async () => {
+      try {
+        lock = await (navigator as any).wakeLock.request('screen')
+      } catch {
+        /* refusé : ce n'est pas bloquant */
+      }
+    }
+    const onVis = () => document.visibilityState === 'visible' && acquire()
+    acquire()
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      document.removeEventListener('visibilitychange', onVis)
+      lock?.release?.()
+    }
+  }, [settings?.keepAwake])
+
+  useEffect(() => {
+    const onResize = () => settingsRef.current && applySettings(settingsRef.current)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [applySettings])
+
+  // ------------------------------------------------------------------ rendu
+
+  if (error)
+    return (
+      <div class="reader-error">
+        <p>{error}</p>
+        <button class="btn-primary" onClick={onClose}>
+          Retour à la bibliothèque
+        </button>
+      </div>
+    )
+
+  const s = settings
+  const sp = speed.current
+  const chapterLeft = loc && sp.secPerPage ? ((loc.pages - loc.page) * sp.secPerPage) / 60 : NaN
+  const bookLeft =
+    loc?.location && sp.secPerLoc ? ((loc.location.total - loc.location.current) * sp.secPerLoc) / 60 : NaN
+  const percent = loc ? Math.round(loc.fraction * 1000) / 10 : 0
+  const book = viewRef.current?.book
+
+  return (
+    <div class="reader" style={{ background: 'var(--book-bg)', color: 'var(--book-fg)' }}>
+      <div class="book-host" ref={host} />
+
+      {s && (
+        <>
+          <div class="info top" style={{ height: `${s.marginV}px` }}>
+            <span class="info-l">{s.showChapter ? loc?.tocLabel : ''}</span>
+            <span class="info-r">
+              {s.showClock && clock.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+              {s.showBattery && battery && (
+                <span class="battery">
+                  {' '}
+                  {battery.charging ? '⚡' : ''}
+                  {Math.round(battery.level * 100)} %
+                </span>
+              )}
+            </span>
+          </div>
+          <div class="info bottom" style={{ height: `${s.marginV}px` }}>
+            <span class="info-l">
+              {s.showPages && loc && s.flow === 'paginated' ? `${loc.page} / ${loc.pages}` : ''}
+              {s.showTimeLeft && fmtMinutes(chapterLeft) ? `  ·  chapitre ${fmtMinutes(chapterLeft)}` : ''}
+            </span>
+            <span class="info-r">
+              {s.showTimeLeft && fmtMinutes(bookLeft) ? `livre ${fmtMinutes(bookLeft)}  ·  ` : ''}
+              {s.showPercent ? `${percent.toLocaleString('fr-FR')} %` : ''}
+            </span>
+          </div>
+          {bookmarkHere && <div class="ribbon" title="Signet" />}
+          <div class="dimmer" style={{ opacity: 1 - s.brightness }} />
+          {brightnessHint !== null && <div class="toast">Luminosité {Math.round(brightnessHint * 100)} %</div>}
+        </>
+      )}
+
+      {chrome && s && (
+        <>
+          <div class="chrome-top">
+            <button class="icon" onClick={onClose} title="Bibliothèque">
+              ‹
+            </button>
+            <div class="chrome-title">
+              <div>{record?.title}</div>
+              <small>{loc?.tocLabel}</small>
+            </div>
+            <button class="icon" onClick={() => setPanel('search')} title="Rechercher">
+              ⌕
+            </button>
+            <button class={`icon ${bookmarkHere ? 'on' : ''}`} onClick={toggleBookmark} title="Signet">
+              {bookmarkHere ? '★' : '☆'}
+            </button>
+          </div>
+          <div class="chrome-bottom">
+            <div class="slider-row">
+              <button
+                class="icon small"
+                title="Chapitre précédent"
+                onClick={() => loc && viewRef.current?.goTo(Math.max(0, loc.sectionIndex - 1))}
+              >
+                ⏮
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.0005}
+                value={loc?.fraction ?? 0}
+                onChange={(e) => viewRef.current?.goToFraction(parseFloat((e.target as HTMLInputElement).value))}
+              />
+              <button
+                class="icon small"
+                title="Chapitre suivant"
+                onClick={() =>
+                  loc && viewRef.current?.goTo(Math.min((book?.sections?.length ?? 1) - 1, loc.sectionIndex + 1))
+                }
+              >
+                ⏭
+              </button>
+            </div>
+            <div class="chrome-actions">
+              <button onClick={() => setPanel('toc')}>☰ Sommaire</button>
+              <button onClick={() => setPanel('notes')}>✎ Notes</button>
+              <button
+                onClick={() => {
+                  setChrome(false)
+                  setSheet(true)
+                }}
+              >
+                Aa Affichage
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {selection && (
+        <SelectionPopup
+          sel={selection}
+          existing={annsRef.current.get(selection.cfi)}
+          onHighlight={(color, style) => createHighlight(selection, color, style)}
+          onNote={() => createHighlight(selection, annsRef.current.get(selection.cfi)?.color ?? 'yellow', 'highlight', true)}
+          onCopy={() => {
+            navigator.clipboard?.writeText(selection.text)
+            selection.doc.getSelection()?.removeAllRanges()
+            setSelection(null)
+          }}
+          onSearch={() => {
+            setSearchSeed(selection.text)
+            selection.doc.getSelection()?.removeAllRanges()
+            setSelection(null)
+            setPanel('search')
+          }}
+          onDefine={() => {
+            window.open(`https://fr.wiktionary.org/wiki/${encodeURIComponent(selection.text.toLowerCase())}`, '_blank', 'noopener')
+          }}
+        />
+      )}
+
+      {activeAnn && (
+        <AnnotationPopup
+          ann={activeAnn.ann}
+          rect={activeAnn.rect}
+          onColor={async (color, style) => {
+            await saveAnn({ ...activeAnn.ann, color, style })
+            setActiveAnn(null)
+          }}
+          onNote={() => {
+            setNoteEdit(activeAnn.ann)
+            setActiveAnn(null)
+          }}
+          onDelete={async () => {
+            await deleteAnn(activeAnn.ann)
+            setActiveAnn(null)
+          }}
+          onClose={() => setActiveAnn(null)}
+        />
+      )}
+
+      {noteEdit && (
+        <NoteEditor
+          ann={noteEdit}
+          onSave={async (note) => {
+            await saveAnn({ ...noteEdit, note })
+            setNoteEdit(null)
+          }}
+          onClose={() => setNoteEdit(null)}
+        />
+      )}
+
+      {panel && viewRef.current && (
+        <SidePanel
+          tab={panel}
+          setTab={setPanel}
+          view={viewRef.current}
+          title={record?.title ?? ''}
+          loc={loc}
+          anns={anns}
+          searchSeed={searchSeed}
+          onGo={(target) => {
+            viewRef.current?.goTo(target)
+            setPanel(null)
+            setChrome(false)
+          }}
+          onEditNote={(a) => setNoteEdit(a)}
+          onDelete={deleteAnn}
+          onClose={() => setPanel(null)}
+        />
+      )}
+
+      {sheet && s && <SettingsSheet settings={s} onChange={setSettings} onClose={() => setSheet(false)} />}
+    </div>
+  )
+}
+
+let searchSeedGlobal = ''
+function setSearchSeed(t: string) {
+  searchSeedGlobal = t
+}
+const searchSeed = { get value() { return searchSeedGlobal } }
