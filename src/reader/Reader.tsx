@@ -74,6 +74,11 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const ignoreTapUntil = useRef(0)
   // Heure du dernier appui bref (tap) : une sélection qui apparaît juste après n'est pas voulue
   const quickTapAt = useRef(0)
+  // La position n'est enregistrée qu'une fois que l'utilisateur a bougé : ouvrir un livre sur un
+  // appareil en retard ne doit pas écraser la position plus récente lue sur un autre appareil.
+  const userMoved = useRef(false)
+  const localPosAt = useRef(0)
+  const [remotePos, setRemotePos] = useState<{ cfi: string; progress: number } | null>(null)
   const speed = useRef<Speed>({ secPerPage: 0, secPerLoc: 0 })
   const lastTurn = useRef<{ t: number; loc: number; page: number } | null>(null)
 
@@ -113,6 +118,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const turn = useCallback((dir: 'prev' | 'next') => {
     const v = viewRef.current
     if (!v) return
+    userMoved.current = true
     if (dir === 'next') v.next()
     else v.prev()
   }, [])
@@ -144,6 +150,11 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   chromeRef.current = chrome
   panelRef.current = panel
   sheetRef.current = sheet
+
+  const goTo = useCallback((target: unknown) => {
+    userMoved.current = true
+    return viewRef.current?.goTo(target as never)
+  }, [])
 
   // ------------------------------------------------------------------ annotations
 
@@ -271,6 +282,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
         return
       }
       setRecord(rec)
+      localPosAt.current = rec.positionAt ?? 0
       speed.current = await KV.get<Speed>('speed', { secPerPage: 0, secPerLoc: 0 })
       await refreshAnns()
       if (cancelled) return
@@ -346,8 +358,12 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     setSelection(null)
     setActiveAnn(null)
     window.clearTimeout(saveTimer.current)
+    if (!userMoved.current) return
+    setRemotePos(null)
     saveTimer.current = window.setTimeout(() => {
-      if (l.cfi) Books.savePosition(bookId, l.cfi, l.fraction)
+      if (!l.cfi) return
+      localPosAt.current = Date.now()
+      Books.savePosition(bookId, l.cfi, l.fraction)
     }, 800)
   }
 
@@ -410,7 +426,10 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       (ev: TouchEvent) => {
         if (!touchStart) return
         const t = ev.touches[0]
-        if (Math.hypot(t.clientX - touchStart.x, t.clientY - touchStart.y) > MOVE_TOLERANCE_PX) touchStart = null
+        if (Math.hypot(t.clientX - touchStart.x, t.clientY - touchStart.y) > MOVE_TOLERANCE_PX) {
+          touchStart = null
+          userMoved.current = true // glissement : page tournée ou défilement
+        }
       },
       { capture: true, passive: true },
     )
@@ -520,8 +539,35 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       { capture: true },
     )
 
+    doc.addEventListener('wheel', () => (userMoved.current = true), { passive: true })
     doc.addEventListener('keydown', onKey)
   }
+
+  // ------------------------------------------------------------------ synchronisation reçue pendant la lecture
+
+  useEffect(() => {
+    const onSynced = async (e: Event) => {
+      const { books, annotations } = (e as CustomEvent).detail as { books: string[]; annotations: boolean }
+      if (!books.includes(bookId)) return
+      const v = viewRef.current
+      if (annotations && v) {
+        // surlignages ajoutés, modifiés ou supprimés sur un autre appareil
+        const before = new Map(annsRef.current)
+        await refreshAnns()
+        for (const a of before.values())
+          if (a.kind === 'highlight' && !annsRef.current.has(a.cfi)) await v.deleteAnnotation({ value: a.cfi }).catch(() => {})
+        await drawAll()
+      }
+      // position plus récente lue sur un autre appareil
+      const rec = await Books.get(bookId)
+      if (!rec?.cfi || (rec.positionAt ?? 0) <= localPosAt.current || rec.cfi === locRef.current?.cfi) return
+      localPosAt.current = rec.positionAt ?? 0
+      if (!userMoved.current) await v?.goTo(rec.cfi)
+      else setRemotePos({ cfi: rec.cfi, progress: rec.progress })
+    }
+    window.addEventListener('liseuse:synced', onSynced)
+    return () => window.removeEventListener('liseuse:synced', onSynced)
+  }, [bookId, refreshAnns, drawAll])
 
   // ------------------------------------------------------------------ clavier, veille, horloge, batterie
 
@@ -562,10 +608,12 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           setPanel(null)
           setSheet(false)
           setSelection(null)
-          break
+          e.preventDefault()
+          return
         default:
           return
       }
+      userMoved.current = true
       e.preventDefault()
     },
     [],
@@ -692,7 +740,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
               <button
                 class="icon small"
                 title="Chapitre précédent"
-                onClick={() => loc && viewRef.current?.goTo(Math.max(0, loc.sectionIndex - 1))}
+                onClick={() => loc && goTo(Math.max(0, loc.sectionIndex - 1))}
               >
                 ⏮
               </button>
@@ -702,13 +750,16 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
                 max={1}
                 step={0.0005}
                 value={loc?.fraction ?? 0}
-                onChange={(e) => viewRef.current?.goToFraction(parseFloat((e.target as HTMLInputElement).value))}
+                onChange={(e) => {
+                  userMoved.current = true
+                  viewRef.current?.goToFraction(parseFloat((e.target as HTMLInputElement).value))
+                }}
               />
               <button
                 class="icon small"
                 title="Chapitre suivant"
                 onClick={() =>
-                  loc && viewRef.current?.goTo(Math.min((book?.sections?.length ?? 1) - 1, loc.sectionIndex + 1))
+                  loc && goTo(Math.min((book?.sections?.length ?? 1) - 1, loc.sectionIndex + 1))
                 }
               >
                 ⏭
@@ -728,6 +779,24 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
             </div>
           </div>
         </>
+      )}
+
+      {remotePos && (
+        <div class="remote-pos">
+          <span>Reprendre où tu étais sur l'autre appareil ({Math.round(remotePos.progress * 100)} %)</span>
+          <button
+            class="btn-primary"
+            onClick={() => {
+              // la position vient de l'autre appareil : rien à renvoyer tant qu'on ne lit pas plus loin
+              userMoved.current = false
+              viewRef.current?.goTo(remotePos.cfi)
+              setRemotePos(null)
+            }}
+          >
+            Y aller
+          </button>
+          <button onClick={() => setRemotePos(null)}>✕</button>
+        </div>
       )}
 
       {selection && (
@@ -794,7 +863,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           anns={anns}
           searchSeed={searchSeed}
           onGo={(target) => {
-            viewRef.current?.goTo(target)
+            goTo(target)
             setPanel(null)
             setChrome(false)
           }}

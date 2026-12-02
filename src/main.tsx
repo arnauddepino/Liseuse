@@ -4,8 +4,13 @@ import { Library } from './library/Library'
 import { Reader } from './reader/Reader'
 import './styles.css'
 import { applyThemeVars, loadSettings } from './reader/settings'
+import { consumeConnectLink, startAutoSync } from './sync'
 
 loadSettings().then(applyThemeVars)
+
+// Ouverture par un lien « Connecter un autre appareil » : on enregistre la configuration
+const connecting = /^#\/connexion\?/.test(location.hash)
+consumeConnectLink().finally(() => startAutoSync())
 
 const parse = () => {
   const m = location.hash.match(/^#\/livre\/([0-9a-f]+)/)
@@ -34,7 +39,7 @@ function App() {
         }}
       />
     )
-  return <Library onOpen={(id) => (location.hash = `#/livre/${id}`)} />
+  return <Library justConnected={connecting} onOpen={(id) => (location.hash = `#/livre/${id}`)} />
 }
 
 render(<App />, document.getElementById('app')!)

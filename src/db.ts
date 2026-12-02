@@ -1,6 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb'
 
-/** Un livre de la bibliothèque. Les champs datés servent à la future synchronisation. */
+/** Un livre de la bibliothèque. Les champs datés servent à la synchronisation entre appareils. */
 export interface BookRecord {
   id: string // SHA-1 du fichier (16 premiers caractères), identique d'un appareil à l'autre
   title: string
@@ -58,6 +58,9 @@ export const db = () =>
     },
   }))
 
+/** Signale un changement local : la synchronisation l'enverra au serveur quelques secondes plus tard. */
+export const notifyChange = () => window.dispatchEvent(new Event('liseuse:changed'))
+
 export const uid = () =>
   (crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`)
 
@@ -76,6 +79,7 @@ export const Books = {
   },
   async put(b: BookRecord) {
     await (await db()).put('books', b)
+    notifyChange()
   },
   async file(id: string) {
     return (await db()).get('files', id)
@@ -89,6 +93,7 @@ export const Books = {
     if (!b) return
     const now = Date.now()
     await d.put('books', { ...b, cfi, progress, positionAt: now, lastReadAt: now, updatedAt: now })
+    notifyChange()
   },
   async remove(id: string) {
     const d = await db()
@@ -102,6 +107,7 @@ export const Books = {
       await tx.objectStore('annotations').put({ ...a, deleted: true, updatedAt: Date.now() })
     }
     await tx.done
+    notifyChange()
   },
 }
 
@@ -112,9 +118,11 @@ export const Annotations = {
   },
   async put(a: AnnotationRecord) {
     await (await db()).put('annotations', { ...a, updatedAt: Date.now() })
+    notifyChange()
   },
   async remove(a: AnnotationRecord) {
     await (await db()).put('annotations', { ...a, deleted: true, updatedAt: Date.now() })
+    notifyChange()
   },
 }
 

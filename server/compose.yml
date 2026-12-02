@@ -1,0 +1,14 @@
+# Serveur de synchronisation de la Liseuse.
+# Avant le premier lancement : créer le fichier .env avec SYNC_SECRET=... (voir README.md)
+services:
+  sync:
+    build: .
+    env_file: .env
+    environment:
+      - ALLOWED_ORIGINS=https://arnauddepino.github.io
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:8090:8090"
+    user: "1000:1000"
+    restart: unless-stopped

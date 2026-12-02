@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Books, type BookRecord } from '../db'
 import { importBook } from './importBook'
+import { SyncBadge, SyncDialog } from './SyncDialog'
 
 type Sort = 'recent' | 'title' | 'author' | 'progress'
 
@@ -29,7 +30,7 @@ function Cover({ book }: { book: BookRecord }) {
   )
 }
 
-export function Library({ onOpen }: { onOpen: (id: string) => void }) {
+export function Library({ onOpen, justConnected }: { onOpen: (id: string) => void; justConnected?: boolean }) {
   const [books, setBooks] = useState<BookRecord[]>([])
   const [sort, setSort] = useState<Sort>(() => (localStorage.getItem('lib-sort') as Sort) || 'recent')
   const [query, setQuery] = useState('')
@@ -38,9 +39,18 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
   const [menuFor, setMenuFor] = useState<BookRecord | null>(null)
   const input = useRef<HTMLInputElement>(null)
 
+  const [syncOpen, setSyncOpen] = useState(!!justConnected)
+  const [rev, setRev] = useState(0) // change quand la synchro apporte des livres ou des couvertures
+
   const refresh = () => Books.all().then(setBooks)
   useEffect(() => {
     refresh()
+    const onSynced = () => {
+      setRev((r) => r + 1)
+      refresh()
+    }
+    window.addEventListener('liseuse:synced', onSynced)
+    return () => window.removeEventListener('liseuse:synced', onSynced)
   }, [])
   useEffect(() => localStorage.setItem('lib-sort', sort), [sort])
 
@@ -111,6 +121,7 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
             <option value="author">Auteur</option>
             <option value="progress">Progression</option>
           </select>
+          <SyncBadge onClick={() => setSyncOpen(true)} />
           <button class="btn-primary" onClick={() => input.current?.click()}>
             + Importer
           </button>
@@ -132,7 +143,7 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
       {current && !query && (
         <button class="continue" onClick={() => onOpen(current.id)}>
           <div class="continue-cover">
-            <Cover book={current} />
+            <Cover key={`${current.id}-${rev}`} book={current} />
           </div>
           <div class="continue-text">
             <div class="continue-label">Reprendre la lecture</div>
@@ -164,7 +175,7 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
                   setMenuFor(b)
                 }}
               >
-                <Cover book={b} />
+                <Cover key={`${b.id}-${rev}`} book={b} />
                 {b.progress > 0 && (
                   <div class="book-progress">
                     <div style={{ width: `${b.progress * 100}%` }} />
@@ -240,6 +251,7 @@ export function Library({ onOpen }: { onOpen: (id: string) => void }) {
           </div>
         </div>
       )}
+      {syncOpen && <SyncDialog justConnected={justConnected} onClose={() => setSyncOpen(false)} />}
       {drag && <div class="drop-hint">Dépose tes livres ici</div>}
     </div>
   )

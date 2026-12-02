@@ -217,3 +217,15 @@ input, select, textarea { font: inherit; color: inherit; }
 .fonts { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .fonts button { padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--book-fg) 7%, transparent); font-size: 15px; }
 .fonts button.on { background: var(--accent); color: var(--book-bg); }
+
+/* ------------------------------------------------------------------ synchronisation */
+.sync-badge { padding: 8px 12px; border-radius: 10px; font-size: 14px; background: color-mix(in srgb, var(--book-fg) 7%, transparent); }
+.sync-badge.warn { color: #c0392b; }
+.sync-state { margin: 10px 0 4px; padding: 10px 12px; border-radius: 10px; font-size: 14px; background: color-mix(in srgb, var(--book-fg) 6%, transparent); }
+.field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 14px; }
+.field input { padding: 10px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--book-fg) 20%, transparent); background: var(--book-bg); color: inherit; font: inherit; }
+.sync-qr { display: flex; flex-direction: column; gap: 8px; align-items: center; padding: 8px 0; }
+.sync-qr .qr { width: min(240px, 70vw); background: #fff; padding: 8px; border-radius: 10px; }
+.sync-qr .qr svg { display: block; width: 100%; height: auto; }
+.remote-pos { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 72px); transform: translateX(-50%); z-index: 55; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-radius: 14px; background: var(--book-ui); color: var(--book-fg); box-shadow: 0 4px 20px rgb(0 0 0 / 0.25); font-size: 14px; max-width: calc(100vw - 24px); }
+.remote-pos button:not(.btn-primary) { padding: 6px 10px; opacity: 0.6; }

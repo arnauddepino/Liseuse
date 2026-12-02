@@ -1,5 +1,5 @@
 import { makeBook } from '../foliate/view.js'
-import { Books, db, sha1Id, type BookRecord } from '../db'
+import { Books, db, notifyChange, sha1Id, type BookRecord } from '../db'
 
 const textOf = (x: unknown): string => {
   if (!x) return ''
@@ -53,5 +53,6 @@ export async function importBook(file: File): Promise<string> {
   await tx.objectStore('files').put(file, id)
   if (cover) await tx.objectStore('covers').put(cover, id)
   await tx.done
+  notifyChange()
   return id
 }
