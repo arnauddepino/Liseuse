@@ -34,6 +34,13 @@ interface Speed {
   secPerLoc: number
 }
 
+/** Au-delà de cette durée, un appui n'est plus un tap mais le début d'un appui prolongé. */
+const QUICK_TAP_MS = 350
+/** Déplacement du doigt toléré pour un tap (au-delà, c'est un glissement). */
+const MOVE_TOLERANCE_PX = 10
+/** Une sélection apparue dans ce délai après un tap est considérée comme involontaire. */
+const ACCIDENTAL_SELECTION_MS = 800
+
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 
 const fmtMinutes = (min: number) => {
@@ -65,6 +72,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const [battery, setBattery] = useState<{ level: number; charging: boolean } | null>(null)
   const [brightnessHint, setBrightnessHint] = useState<number | null>(null)
   const ignoreTapUntil = useRef(0)
+  // Heure du dernier appui bref (tap) : une sélection qui apparaît juste après n'est pas voulue
+  const quickTapAt = useRef(0)
   const speed = useRef<Speed>({ secPerPage: 0, secPerLoc: 0 })
   const lastTurn = useRef<{ t: number; loc: number; page: number } | null>(null)
 
@@ -379,11 +388,52 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     const { doc, index } = e.detail as { doc: Document; index: number }
     const v = viewRef.current
 
-    // Sélection de texte → menu de surlignage
+    // Appui bref ou appui prolongé ?
+    // Un appui bref sert uniquement à l'interface (menu, tourner la page) : s'il provoque une
+    // sélection de mot (Chrome Android le fait parfois), elle est annulée. Seul l'appui
+    // prolongé sélectionne du texte et ouvre le menu de surlignage.
+    let touchStart: { x: number; y: number; t: number } | null = null
+    doc.addEventListener(
+      'touchstart',
+      (ev: TouchEvent) => {
+        if (ev.touches.length !== 1) {
+          touchStart = null
+          return
+        }
+        const t = ev.touches[0]
+        touchStart = { x: t.clientX, y: t.clientY, t: Date.now() }
+      },
+      { capture: true, passive: true },
+    )
+    doc.addEventListener(
+      'touchmove',
+      (ev: TouchEvent) => {
+        if (!touchStart) return
+        const t = ev.touches[0]
+        if (Math.hypot(t.clientX - touchStart.x, t.clientY - touchStart.y) > MOVE_TOLERANCE_PX) touchStart = null
+      },
+      { capture: true, passive: true },
+    )
+    doc.addEventListener(
+      'touchend',
+      () => {
+        if (touchStart && Date.now() - touchStart.t < QUICK_TAP_MS) quickTapAt.current = Date.now()
+        touchStart = null
+      },
+      { capture: true, passive: true },
+    )
+    const afterQuickTap = () => Date.now() - quickTapAt.current < ACCIDENTAL_SELECTION_MS
+
+    // Sélection de texte (appui prolongé) → menu de surlignage
     let selTimer: number | undefined
     const checkSelection = () => {
       const sel = doc.getSelection()
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelection((cur) => (cur && cur.doc === doc ? null : cur))
+        return
+      }
+      if (afterQuickTap()) {
+        sel.removeAllRanges()
         setSelection((cur) => (cur && cur.doc === doc ? null : cur))
         return
       }
@@ -413,7 +463,11 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       const target = ev.target as Element | null
       if (target?.closest?.('a[href]')) return
       const sel = doc.getSelection()
-      if (sel && !sel.isCollapsed) return
+      if (sel && !sel.isCollapsed) {
+        // sélection involontaire créée par un appui bref : on l'efface et on traite le tap
+        if (afterQuickTap()) sel.removeAllRanges()
+        else return
+      }
       const x = frameRect(doc).left + ev.clientX
       window.setTimeout(() => {
         if (Date.now() < ignoreTapUntil.current) return

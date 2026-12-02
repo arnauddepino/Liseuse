@@ -37,3 +37,6 @@ declare module '*/foliate/overlayer.js' {
 declare module '*/foliate/ui/tree.js' {
   export const createTOCView: (toc: any[], onclick: (href: string) => void) => { element: HTMLElement; setCurrentHref: (href: string) => void }
 }
+
+/** Numéro de version de l'appli (package.json), injecté par Vite. */
+declare const __APP_VERSION__: string

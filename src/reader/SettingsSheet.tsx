@@ -189,6 +189,7 @@ export function SettingsSheet(props: { settings: ReaderSettings; onChange: (s: R
             )}
             <Toggle label="Luminosité en glissant sur le bord gauche" value={s.brightnessGesture} onChange={(v) => up('brightnessGesture', v)} />
             <Toggle label="Touches de volume pour tourner les pages" hint="(appli Android)" value={s.volumeKeys} onChange={(v) => up('volumeKeys', v)} />
+            <p class="muted small">Appui bref : menu ou page suivante selon la zone. Appui prolongé sur un mot : sélection, surlignage et notes.</p>
             <p class="muted small">Glisser horizontalement tourne aussi les pages. Flèches et barre d'espace au clavier.</p>
           </div>
         )}
@@ -216,6 +217,7 @@ export function SettingsSheet(props: { settings: ReaderSettings; onChange: (s: R
             <button class="btn-wide" onClick={() => props.onChange({ ...DEFAULTS })}>
               Rétablir les réglages par défaut
             </button>
+            <p class="muted small">Liseuse version {__APP_VERSION__}</p>
           </div>
         )}
       </div>
