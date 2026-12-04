@@ -1,4 +1,4 @@
-# Liseuse
+# Lirr
 
 Lecteur de livres numériques (EPUB, MOBI, AZW3, FB2, CBZ) pour Android, iPad et PC,
 installable comme application depuis le navigateur.
@@ -7,6 +7,7 @@ installable comme application depuis le navigateur.
 - Interface : Preact + Vite + TypeScript
 - Données : stockées dans le navigateur (IndexedDB), pour lire hors ligne
 - Synchronisation entre appareils (livres, positions, surlignages, notes, signets) via un serveur maison : voir [`server/`](server/README.md)
+- Écoute : le serveur génère l'audio des livres avec la voix Phonon de Gradium (locale) ; l'appli lit, surligne la phrase en cours et tourne les pages
 
 ## Développement
 

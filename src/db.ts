@@ -42,19 +42,31 @@ interface Schema {
   covers: { key: string; value: Blob }
   annotations: { key: string; value: AnnotationRecord; indexes: { byBook: string } }
   kv: { key: string; value: unknown }
+  /** Audio téléchargé, clé « livre/voix/chapitre » : conservé pour l'écoute hors ligne */
+  audio: { key: string; value: { blob: Blob; units: AudioUnitTiming[]; savedAt: number } }
+}
+
+/** Minutage d'une phrase dans l'audio d'un chapitre (secondes). */
+export interface AudioUnitTiming {
+  c: string // position (CFI) de la phrase
+  s: number
+  e: number
 }
 
 let dbp: Promise<IDBPDatabase<Schema>> | null = null
 
 export const db = () =>
-  (dbp ??= openDB<Schema>('liseuse', 1, {
-    upgrade(d) {
-      d.createObjectStore('books', { keyPath: 'id' })
-      d.createObjectStore('files')
-      d.createObjectStore('covers')
-      const a = d.createObjectStore('annotations', { keyPath: 'id' })
-      a.createIndex('byBook', 'bookId')
-      d.createObjectStore('kv')
+  (dbp ??= openDB<Schema>('liseuse', 2, {
+    upgrade(d, oldVersion) {
+      if (oldVersion < 1) {
+        d.createObjectStore('books', { keyPath: 'id' })
+        d.createObjectStore('files')
+        d.createObjectStore('covers')
+        const a = d.createObjectStore('annotations', { keyPath: 'id' })
+        a.createIndex('byBook', 'bookId')
+        d.createObjectStore('kv')
+      }
+      if (oldVersion < 2) d.createObjectStore('audio')
     },
   }))
 
@@ -98,7 +110,8 @@ export const Books = {
   async remove(id: string) {
     const d = await db()
     const b = await d.get('books', id)
-    const tx = d.transaction(['books', 'files', 'covers', 'annotations'], 'readwrite')
+    const tx = d.transaction(['books', 'files', 'covers', 'annotations', 'audio'], 'readwrite')
+    for (const k of await tx.objectStore('audio').getAllKeys(IDBKeyRange.bound(`${id}/`, `${id}/\uffff`))) await tx.objectStore('audio').delete(k)
     if (b) await tx.objectStore('books').put({ ...b, deleted: true, updatedAt: Date.now() })
     await tx.objectStore('files').delete(id)
     await tx.objectStore('covers').delete(id)

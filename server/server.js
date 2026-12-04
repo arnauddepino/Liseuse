@@ -1,4 +1,4 @@
-// Serveur de synchronisation de la Liseuse.
+// Serveur de Lirr : synchronisation entre appareils et accès à l'audio généré.
 // Node.js seul, sans dépendance : un fichier JSON pour les données, un dossier pour les livres.
 //
 // Variables d'environnement :
@@ -30,8 +30,11 @@ if (SECRET.length < 24) {
 }
 
 const FILES_DIR = join(DATA_DIR, 'files')
+const AUDIO_DIR = join(DATA_DIR, 'audio')
+const VOICE_RE = /^[a-z]{2,20}$/
 const STATE_FILE = join(DATA_DIR, 'state.json')
 mkdirSync(FILES_DIR, { recursive: true })
+mkdirSync(AUDIO_DIR, { recursive: true })
 
 // ------------------------------------------------------------------ données
 // state.books[id] = { rev, rec }  (rev : numéro du changement, pour envoyer « ce qui a changé depuis »)
@@ -126,7 +129,10 @@ async function handleSync(req, res) {
     if (!validBook(b)) continue
     changed = apply('books', b, mergeBook) || changed
     // livre supprimé : on libère la place du fichier
-    if (state.books[b.id]?.rec.deleted && existsSync(fileOf(b.id))) rmSync(fileOf(b.id))
+    if (state.books[b.id]?.rec.deleted) {
+      if (existsSync(fileOf(b.id))) rmSync(fileOf(b.id))
+      rmSync(join(AUDIO_DIR, b.id), { recursive: true, force: true })
+    }
   }
   for (const a of Array.isArray(body.annotations) ? body.annotations : []) {
     if (!validAnn(a)) continue
@@ -185,6 +191,77 @@ function handlePutFile(req, res, id) {
   req.on('error', () => fail(400, 'Envoi interrompu'))
 }
 
+// ------------------------------------------------------------------ audio
+// L'appli envoie le texte découpé en phrases ; le générateur (conteneur « audio ») produit
+// un fichier par chapitre et le minutage de chaque phrase.
+//   data/audio/<livre>/<voix>/job.json      demande (écrite ici)
+//   data/audio/<livre>/<voix>/priority.json  chapitre à générer en priorité (écrit ici)
+//   data/audio/<livre>/<voix>/status.json   avancement (écrit par le générateur)
+//   data/audio/<livre>/<voix>/NNN.m4a, NNN.json
+
+const writeAtomic = (path, data) => {
+  writeFileSync(`${path}.tmp`, data)
+  renameSync(`${path}.tmp`, path)
+}
+const readJsonFile = (path) => {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+function audioStatus(bookId) {
+  const dir = join(AUDIO_DIR, bookId)
+  const voices = {}
+  if (existsSync(dir))
+    for (const v of readdirSync(dir)) {
+      if (!VOICE_RE.test(v)) continue
+      const job = readJsonFile(join(dir, v, 'job.json'))
+      if (!job) continue
+      const st = readJsonFile(join(dir, v, 'status.json'))
+      const base =
+        st && st.jobCreatedAt === job.createdAt
+          ? st
+          : { state: 'queued', total: job.sections.length, done: 0, sections: [], jobCreatedAt: job.createdAt }
+      // ordre des chapitres à lire, pour enchaîner d'un chapitre à l'autre
+      voices[v] = { ...base, indexes: job.sections.map((s) => s.index) }
+    }
+  return { voices }
+}
+
+async function handleAudioRequest(req, res, bookId, voice) {
+  const body = await readJson(req)
+  const sections = Array.isArray(body.sections) ? body.sections : []
+  const valid = sections.every(
+    (s) => Number.isInteger(s.index) && Array.isArray(s.units) && s.units.every((u) => typeof u.c === 'string' && typeof u.t === 'string'),
+  )
+  if (!sections.length || !valid) return send(res, 400, 'Texte du livre invalide')
+  const dir = join(AUDIO_DIR, bookId, voice)
+  mkdirSync(dir, { recursive: true })
+  const job = { voice, createdAt: Date.now(), sections }
+  writeAtomic(join(dir, 'job.json'), JSON.stringify(job))
+  writeAtomic(join(dir, 'priority.json'), JSON.stringify({ start: Number(body.start) || 0 }))
+  send(res, 202, audioStatus(bookId))
+}
+
+async function handleAudioPriority(req, res, bookId, voice) {
+  const body = await readJson(req)
+  const dir = join(AUDIO_DIR, bookId, voice)
+  if (!existsSync(join(dir, 'job.json'))) return send(res, 404, 'Aucun audio demandé pour ce livre')
+  writeAtomic(join(dir, 'priority.json'), JSON.stringify({ start: Number(body.start) || 0 }))
+  send(res, 200, { ok: true })
+}
+
+function handleAudioFile(req, res, bookId, voice, name) {
+  const p = join(AUDIO_DIR, bookId, voice, name)
+  if (!existsSync(p)) return send(res, 404, 'Pas encore prêt')
+  const type = name.endsWith('.json') ? 'application/json' : 'audio/mp4'
+  res.writeHead(200, { 'Content-Type': type, 'Content-Length': statSync(p).size })
+  if (req.method === 'HEAD') return res.end()
+  createReadStream(p).pipe(res)
+}
+
 const server = createServer(async (req, res) => {
   try {
     cors(req, res)
@@ -197,6 +274,12 @@ const server = createServer(async (req, res) => {
     if (!authorized(req)) return send(res, 401, 'Clé secrète incorrecte')
 
     if (url.pathname === '/api/sync' && req.method === 'POST') return await handleSync(req, res)
+    let a = url.pathname.match(/^\/api\/audio\/([0-9a-f]{16})$/)
+    if (a && req.method === 'GET') return send(res, 200, audioStatus(a[1]))
+    a = url.pathname.match(/^\/api\/audio\/([0-9a-f]{16})\/([a-z]{2,20})(\/priority)?$/)
+    if (a && req.method === 'POST') return a[3] ? await handleAudioPriority(req, res, a[1], a[2]) : await handleAudioRequest(req, res, a[1], a[2])
+    a = url.pathname.match(/^\/api\/audio\/([0-9a-f]{16})\/([a-z]{2,20})\/(\d{3}\.(?:m4a|json))$/)
+    if (a && (req.method === 'GET' || req.method === 'HEAD')) return handleAudioFile(req, res, a[1], a[2], a[3])
     const m = url.pathname.match(/^\/api\/files\/([0-9a-f]{16})$/)
     if (m) {
       if (req.method === 'GET' || req.method === 'HEAD') return handleGetFile(req, res, m[1])
@@ -210,5 +293,5 @@ const server = createServer(async (req, res) => {
 })
 
 server.listen(PORT, () => {
-  console.log(`Synchronisation Liseuse sur le port ${PORT} (révision ${state.rev}, ${listFiles().length} livres stockés)`)
+  console.log(`Serveur Lirr sur le port ${PORT} (révision ${state.rev}, ${listFiles().length} livres stockés)`)
 })

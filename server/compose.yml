@@ -1,4 +1,4 @@
-# Serveur de synchronisation de la Liseuse.
+# Serveur de Lirr : synchronisation entre appareils + générateur audio.
 # Avant le premier lancement : créer le fichier .env avec SYNC_SECRET=... (voir README.md)
 services:
   sync:
@@ -10,5 +10,16 @@ services:
       - ./data:/data
     ports:
       - "127.0.0.1:8090:8090"
+    user: "1000:1000"
+    restart: unless-stopped
+
+  audio:
+    build: ./audio
+    env_file: .env
+    environment:
+      - THREADS=4
+    volumes:
+      - ./data:/data
+      - ./models:/models
     user: "1000:1000"
     restart: unless-stopped

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import '../foliate/view.js'
 import type { View } from '../foliate/view.js'
 import { Overlayer } from '../foliate/overlayer.js'
-import { Annotations, Books, KV, uid, type AnnotationRecord, type BookRecord } from '../db'
+import { Annotations, Books, KV, uid, type AnnotationRecord, type AudioUnitTiming, type BookRecord } from '../db'
+import * as CFI from '../foliate/epubcfi.js'
+import { Listen } from '../audio/Listen'
 import {
   HIGHLIGHT_COLORS,
   THEMES,
@@ -63,6 +65,10 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<PanelTab | null>(null)
   const [sheet, setSheet] = useState(false)
+  const [listenOpen, setListenOpen] = useState(false)
+  const [coverUrl, setCoverUrl] = useState<string | null>(null)
+  // phrase en cours de lecture à voix haute (surlignée, les pages la suivent)
+  const ttsCfi = useRef<string | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
   const [activeAnn, setActiveAnn] = useState<{ ann: AnnotationRecord; rect: DOMRect } | null>(null)
   const [noteEdit, setNoteEdit] = useState<AnnotationRecord | null>(null)
@@ -154,6 +160,53 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const goTo = useCallback((target: unknown) => {
     userMoved.current = true
     return viewRef.current?.goTo(target as never)
+  }, [])
+
+  // ------------------------------------------------------------------ lecture à voix haute
+
+  useEffect(() => {
+    let url: string | null = null
+    Books.cover(bookId).then((b) => {
+      if (b) setCoverUrl((url = URL.createObjectURL(b)))
+    })
+    return () => {
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [bookId])
+
+  const onUnit = useCallback(async (u: AudioUnitTiming | null, section: number | null) => {
+    const v = viewRef.current
+    if (!v) return
+    const prev = ttsCfi.current
+    ttsCfi.current = u?.c ?? null
+    if (prev && prev !== u?.c && !annsRef.current.has(prev)) await v.deleteAnnotation({ value: prev }).catch(() => {})
+    if (!u || section === null) return
+    userMoved.current = true
+    KV.set(`audioPos:${bookId}`, { index: section, cfi: u.c })
+    if (document.visibilityState !== 'visible') return
+    // tourne la page si la phrase n'est pas affichée
+    try {
+      const l = locRef.current
+      let visible = false
+      if (l && l.sectionIndex === section && l.range?.startContainer?.isConnected) {
+        const end = l.range.cloneRange()
+        end.collapse(false)
+        const endCfi = v.getCFI(section, end)
+        visible = CFI.compare(u.c, l.cfi) >= 0 && CFI.compare(u.c, endCfi) <= 0
+      }
+      if (!visible) {
+        const target = await v.resolveNavigation(u.c)
+        if (target) await v.renderer.goTo(target)
+      }
+      await v.addAnnotation({ value: u.c })
+    } catch {
+      // passage pas encore affiché (changement de chapitre en cours) : la phrase suivante rattrapera
+    }
+  }, [bookId])
+
+  const getListenStart = useCallback(() => {
+    const l = locRef.current
+    return { index: l?.sectionIndex ?? 0, cfi: l?.cfi }
   }, [])
 
   // ------------------------------------------------------------------ annotations
@@ -313,7 +366,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       view?.close()
       view?.remove()
       viewRef.current = null
-      document.title = 'Liseuse'
+      document.title = 'Lirr'
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookId])
@@ -369,6 +422,10 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
 
   function onDraw(e: CustomEvent) {
     const { draw, annotation } = e.detail
+    if (annotation.value === ttsCfi.current && !annsRef.current.has(annotation.value)) {
+      draw(Overlayer.highlight, { color: 'rgba(80, 145, 235, 0.45)' })
+      return
+    }
     const a = annsRef.current.get(annotation.value)
     if (!a) return
     const color = HIGHLIGHT_COLORS[a.color]?.color ?? '#F4D03F'
@@ -728,6 +785,16 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
               <div>{record?.title}</div>
               <small>{loc?.tocLabel}</small>
             </div>
+            <button
+              class="icon"
+              onClick={() => {
+                setChrome(false)
+                setListenOpen(true)
+              }}
+              title="Écouter"
+            >
+              🎧
+            </button>
             <button class="icon" onClick={() => setPanel('search')} title="Rechercher">
               ⌕
             </button>
@@ -779,6 +846,21 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
             </div>
           </div>
         </>
+      )}
+
+      {book && record && (
+        <Listen
+          bookId={bookId}
+          book={book}
+          title={record.title}
+          author={record.author}
+          cover={coverUrl}
+          open={listenOpen}
+          onCloseSheet={() => setListenOpen(false)}
+          getStart={getListenStart}
+          compare={CFI.compare}
+          onUnit={onUnit}
+        />
       )}
 
       {remotePos && (

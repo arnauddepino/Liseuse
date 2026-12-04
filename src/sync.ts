@@ -157,6 +157,7 @@ async function syncOnce() {
       if (merged.deleted) {
         await d.delete('files', merged.id)
         await d.delete('covers', merged.id)
+        for (const k of await d.getAllKeys('audio', IDBKeyRange.bound(`${merged.id}/`, `${merged.id}/\uffff`))) await d.delete('audio', k)
       }
     }
     for (const remote of data.annotations) {

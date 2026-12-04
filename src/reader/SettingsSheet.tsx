@@ -217,7 +217,7 @@ export function SettingsSheet(props: { settings: ReaderSettings; onChange: (s: R
             <button class="btn-wide" onClick={() => props.onChange({ ...DEFAULTS })}>
               Rétablir les réglages par défaut
             </button>
-            <p class="muted small">Liseuse version {__APP_VERSION__}</p>
+            <p class="muted small">Lirr version {__APP_VERSION__}</p>
           </div>
         )}
       </div>

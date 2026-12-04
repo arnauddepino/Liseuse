@@ -1,0 +1,253 @@
+// Écoute des livres : échange avec le générateur audio du serveur, cache hors ligne et lecture.
+
+import { KV, db, type AudioUnitTiming } from '../db'
+import { getConfig, type SyncConfig } from '../sync'
+import type { SectionUnits } from './extract'
+
+/** Voix proposées (classées selon tes écoutes). */
+export const VOICES: { id: string; name: string; group: 'top' | 'good' | 'other' }[] = [
+  { id: 'helene', name: 'Hélène', group: 'top' },
+  { id: 'lilou', name: 'Lilou', group: 'good' },
+  { id: 'tiphaine', name: 'Tiphaine', group: 'good' },
+  { id: 'maelys', name: 'Maëlys', group: 'good' },
+  { id: 'ninon', name: 'Ninon', group: 'good' },
+  { id: 'lucien', name: 'Lucien', group: 'other' },
+  { id: 'noemie', name: 'Noémie', group: 'other' },
+  { id: 'coralie', name: 'Coralie', group: 'other' },
+  { id: 'orianne', name: 'Orianne', group: 'other' },
+  { id: 'jules', name: 'Jules', group: 'other' },
+]
+export const voiceName = (id: string) => VOICES.find((v) => v.id === id)?.name ?? id
+
+export interface VoiceStatus {
+  state: 'queued' | 'running' | 'done' | 'error'
+  total: number
+  done: number
+  sections: { index: number; duration: number }[]
+  indexes: number[]
+  jobCreatedAt: number
+  error?: string | null
+}
+
+export type AudioStatus = Record<string, VoiceStatus>
+
+// ------------------------------------------------------------------ serveur
+
+async function call(cfg: SyncConfig, path: string, init: RequestInit = {}) {
+  const r = await fetch(`${cfg.url}${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${cfg.secret}`, ...(init.headers ?? {}) },
+  })
+  if (r.status === 401) throw new Error('Clé secrète incorrecte')
+  if (!r.ok) throw new Error(`Erreur du serveur (${r.status})`)
+  return r
+}
+
+async function requireConfig() {
+  const cfg = await getConfig()
+  if (!cfg) throw new Error("Connecte d'abord cet appareil à ton serveur (bouton Synchro de la bibliothèque).")
+  return cfg
+}
+
+export async function audioStatus(bookId: string): Promise<AudioStatus> {
+  const cfg = await requireConfig()
+  const r = await call(cfg, `/api/audio/${bookId}`)
+  return ((await r.json()) as { voices: AudioStatus }).voices
+}
+
+export async function requestAudio(bookId: string, voice: string, start: number, sections: SectionUnits[]) {
+  const cfg = await requireConfig()
+  await call(cfg, `/api/audio/${bookId}/${voice}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ start, sections }),
+  })
+  await KV.set(`audioVoice:${bookId}`, voice)
+}
+
+export async function setPriority(bookId: string, voice: string, start: number) {
+  const cfg = await getConfig()
+  if (!cfg) return
+  await call(cfg, `/api/audio/${bookId}/${voice}/priority`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ start }),
+  }).catch(() => {})
+}
+
+export const preferredVoice = (bookId: string) => KV.get<string | null>(`audioVoice:${bookId}`, null)
+
+const pad = (n: number) => String(n).padStart(3, '0')
+
+/** Audio d'un chapitre : depuis l'appareil s'il a déjà été téléchargé, sinon depuis le serveur. */
+export async function loadSection(bookId: string, voice: string, index: number, generatedAt?: number) {
+  const key = `${bookId}/${voice}/${pad(index)}`
+  const d = await db()
+  const cached = await d.get('audio', key)
+  if (cached && (!generatedAt || cached.savedAt >= generatedAt)) return cached
+  const cfg = await requireConfig()
+  const [audio, timing] = await Promise.all([
+    call(cfg, `/api/audio/${bookId}/${voice}/${pad(index)}.m4a`).then((r) => r.blob()),
+    call(cfg, `/api/audio/${bookId}/${voice}/${pad(index)}.json`).then((r) => r.json() as Promise<{ units: AudioUnitTiming[] }>),
+  ])
+  const rec = { blob: new Blob([audio], { type: 'audio/mp4' }), units: timing.units, savedAt: Date.now() }
+  await d.put('audio', rec, key)
+  return rec
+}
+
+// ------------------------------------------------------------------ lecture
+
+export interface NarratorState {
+  playing: boolean
+  waiting: string | null // message quand le chapitre suivant n'est pas encore prêt
+  section: number | null
+  unit: AudioUnitTiming | null
+  rate: number
+}
+
+/**
+ * Lit l'audio chapitre par chapitre et signale la phrase en cours (pour la surligner et tourner
+ * les pages). Les chapitres s'enchaînent seuls ; si le suivant n'est pas encore généré, la
+ * lecture attend qu'il soit prêt.
+ */
+export class Narrator extends EventTarget {
+  readonly audio = new Audio()
+  private units: AudioUnitTiming[] = []
+  private unitIdx = -1
+  private url: string | null = null
+  private waitTimer: number | undefined
+  state: NarratorState = { playing: false, waiting: null, section: null, unit: null, rate: 1 }
+
+  constructor(
+    readonly bookId: string,
+    readonly voice: string,
+    private status: VoiceStatus,
+    private jobAt = 0,
+  ) {
+    super()
+    const a = this.audio as HTMLAudioElement & { preservesPitch?: boolean }
+    a.preservesPitch = true
+    a.preload = 'auto'
+    a.addEventListener('timeupdate', () => this.tick())
+    a.addEventListener('play', () => this.set({ playing: true }))
+    a.addEventListener('pause', () => this.set({ playing: false }))
+    a.addEventListener('ended', () => this.nextSection())
+  }
+
+  private set(p: Partial<NarratorState>) {
+    this.state = { ...this.state, ...p }
+    this.dispatchEvent(new Event('change'))
+  }
+
+  updateStatus(s: VoiceStatus) {
+    this.status = s
+  }
+
+  isReady = (index: number) => this.status.sections.some((s) => s.index === index)
+
+  /** Premier chapitre lisible à partir de `index` (ou null si le livre n'en a plus). */
+  private nextIndex(after: number) {
+    return this.status.indexes.find((i) => i > after) ?? null
+  }
+
+  /** Démarre la lecture dans le chapitre `index`, à la phrase contenant (ou suivant) `cfi`. */
+  async playFrom(index: number, startCfi?: string, compare?: (a: string, b: string) => number) {
+    window.clearTimeout(this.waitTimer)
+    if (!this.status.indexes.includes(index)) {
+      const n = this.nextIndex(index)
+      if (n === null) return this.set({ waiting: 'Rien à lire après ce passage.' })
+      index = n
+      startCfi = undefined
+    }
+    if (!this.isReady(index)) {
+      setPriority(this.bookId, this.voice, index)
+      this.set({ waiting: 'Ce chapitre est en cours de génération…', section: index })
+      this.waitTimer = window.setTimeout(() => this.playFrom(index, startCfi, compare), 8000)
+      return
+    }
+    this.set({ waiting: null })
+    const rec = await loadSection(this.bookId, this.voice, index, this.jobAt)
+    this.units = rec.units
+    if (this.url) URL.revokeObjectURL(this.url)
+    this.url = URL.createObjectURL(rec.blob)
+    this.audio.src = this.url
+    let k = 0
+    if (startCfi && compare) {
+      // dernière phrase qui commence avant la position demandée
+      for (let i = 0; i < this.units.length; i++) if (compare(this.units[i].c, startCfi) <= 0) k = i
+    }
+    this.unitIdx = -1
+    this.set({ section: index })
+    await new Promise<void>((ok) => {
+      if (this.audio.readyState >= 1) ok()
+      else this.audio.addEventListener('loadedmetadata', () => ok(), { once: true })
+    })
+    this.audio.currentTime = this.units[k]?.s ?? 0
+    this.audio.playbackRate = this.state.rate
+    await this.audio.play().catch(() => this.set({ playing: false }))
+    this.prefetch(index)
+  }
+
+  private prefetch(index: number) {
+    const n = this.nextIndex(index)
+    if (n !== null && this.isReady(n)) loadSection(this.bookId, this.voice, n, this.jobAt).catch(() => {})
+  }
+
+  private tick() {
+    const t = this.audio.currentTime
+    let i = this.unitIdx
+    if (i < 0 || !this.units[i] || t < this.units[i].s || (this.units[i + 1] && t >= this.units[i + 1].s)) {
+      i = 0
+      while (i + 1 < this.units.length && this.units[i + 1].s <= t) i++
+    }
+    if (i !== this.unitIdx && this.units[i]) {
+      this.unitIdx = i
+      this.set({ unit: this.units[i] })
+    }
+  }
+
+  private async nextSection() {
+    const cur = this.state.section
+    if (cur === null) return
+    const n = this.nextIndex(cur)
+    if (n === null) {
+      this.set({ playing: false, waiting: 'Fin du livre.' })
+      return
+    }
+    await this.playFrom(n)
+  }
+
+  toggle() {
+    if (this.state.waiting) return
+    if (this.audio.paused) this.audio.play().catch(() => {})
+    else this.audio.pause()
+  }
+  pause() {
+    this.audio.pause()
+  }
+
+  /** Phrase précédente ou suivante. */
+  step(dir: 1 | -1) {
+    const i = this.unitIdx + dir
+    if (i >= 0 && i < this.units.length) this.audio.currentTime = this.units[i].s + 0.01
+    else if (dir > 0) this.nextSection()
+    else this.audio.currentTime = 0
+  }
+
+  seekBy(seconds: number) {
+    this.audio.currentTime = Math.max(0, this.audio.currentTime + seconds)
+  }
+
+  setRate(rate: number) {
+    this.audio.playbackRate = rate
+    this.set({ rate })
+  }
+
+  destroy() {
+    window.clearTimeout(this.waitTimer)
+    this.audio.pause()
+    this.audio.removeAttribute('src')
+    this.audio.load()
+    if (this.url) URL.revokeObjectURL(this.url)
+  }
+}

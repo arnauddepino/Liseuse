@@ -12,8 +12,8 @@ export default defineConfig({
       injectRegister: 'auto',
       includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'],
       manifest: {
-        name: 'Liseuse',
-        short_name: 'Liseuse',
+        name: 'Lirr',
+        short_name: 'Lirr',
         description: 'Lecteur de livres EPUB',
         lang: 'fr',
         display: 'standalone',

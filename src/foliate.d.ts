@@ -18,6 +18,7 @@ declare module '*/foliate/view.js' {
     deleteAnnotation(a: { value: string }): Promise<any>
     getCFI(index: number, range?: Range): string
     resolveCFI(cfi: string): { index: number; anchor: (doc: Document) => Range }
+    resolveNavigation(target: any): { index: number; anchor: any }
     getSectionFractions(): number[]
     getTOCItemOf(target: any): Promise<any>
     search(opts: any): AsyncGenerator<any>
@@ -40,3 +41,9 @@ declare module '*/foliate/ui/tree.js' {
 
 /** Numéro de version de l'appli (package.json), injecté par Vite. */
 declare const __APP_VERSION__: string
+declare module '*/foliate/epubcfi.js' {
+  export const joinIndir: (...xs: string[]) => string
+  export const fromRange: (range: Range, filter?: unknown) => string
+  export const compare: (a: string, b: string) => number
+  export const fake: { fromIndex: (i: number) => string; toIndex: (parts: unknown) => number }
+}
