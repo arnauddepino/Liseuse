@@ -40,6 +40,7 @@ function AudioSpace() {
     let chapters = 0
     let bytes = 0
     for (let c = await d.transaction('audio').store.openCursor(); c; c = await c.continue()) {
+      if (String(c.key).startsWith('preview/')) continue // extraits de voix, pas des chapitres
       chapters++
       bytes += c.value.blob.size
     }
