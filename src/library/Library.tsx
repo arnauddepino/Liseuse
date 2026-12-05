@@ -37,12 +37,23 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
   const [busy, setBusy] = useState<string | null>(null)
   const [drag, setDrag] = useState(false)
   const [menuFor, setMenuFor] = useState<BookRecord | null>(null)
+  // Suppression en deux temps ; l'armement ne vaut que pour le livre dont le menu est ouvert
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const openMenu = (b: BookRecord | null) => {
+    setConfirmDelete(false)
+    setMenuFor(b)
+  }
+  const [local, setLocal] = useState<Set<string> | null>(null) // livres dont le fichier est ici
   const input = useRef<HTMLInputElement>(null)
 
   const [syncOpen, setSyncOpen] = useState(!!justConnected)
   const [rev, setRev] = useState(0) // change quand la synchro apporte des livres ou des couvertures
 
-  const refresh = () => Books.all().then(setBooks)
+  const refresh = async () => {
+    const [list, files] = await Promise.all([Books.all(), Books.fileIds()])
+    setLocal(files)
+    setBooks(list)
+  }
   useEffect(() => {
     refresh()
     const onSynced = () => {
@@ -90,6 +101,18 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
   }
 
   const [alertText, alertBox] = useState<string | null>(null)
+
+  // Échap ferme la fenêtre ouverte (clavier)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      alertBox(null)
+      openMenu(null)
+      setSyncOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
 
   return (
     <div
@@ -168,11 +191,11 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
           {shown.map((b) => (
             <div class="book" key={b.id}>
               <button
-                class="book-cover"
+                class={`book-cover ${local && !local.has(b.id) ? 'remote' : ''}`}
                 onClick={() => onOpen(b.id)}
                 onContextMenu={(e) => {
                   e.preventDefault()
-                  setMenuFor(b)
+                  openMenu(b)
                 }}
               >
                 <Cover key={`${b.id}-${rev}`} book={b} />
@@ -182,14 +205,15 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
                   </div>
                 )}
                 {b.finished && <span class="badge">Terminé</span>}
+                {local && !local.has(b.id) && <span class="badge badge-remote">Pas encore téléchargé</span>}
               </button>
-              <div class="book-info" onClick={() => setMenuFor(b)}>
+              <button class="book-info" onClick={() => openMenu(b)} aria-label={`Options : ${b.title}`}>
                 <div class="book-title">{b.title}</div>
                 <div class="book-author">
                   {b.author}
                   {b.progress > 0 && !b.finished ? ` · ${Math.round(b.progress * 100)} %` : ''}
                 </div>
-              </div>
+              </button>
             </div>
           ))}
         </div>
@@ -207,7 +231,7 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
         </div>
       )}
       {menuFor && (
-        <div class="modal-back" onClick={() => setMenuFor(null)}>
+        <div class="modal-back" onClick={() => openMenu(null)}>
           <div class="modal" onClick={(e) => e.stopPropagation()}>
             <h3>{menuFor.title}</h3>
             <p class="muted">
@@ -216,8 +240,10 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
             <div class="modal-actions">
               <button
                 onClick={async () => {
-                  await Books.put({ ...menuFor, finished: !menuFor.finished, updatedAt: Date.now() })
-                  setMenuFor(null)
+                  // version à jour (la synchro a pu changer la position depuis l'ouverture du menu)
+                  const cur = (await Books.get(menuFor.id)) ?? menuFor
+                  await Books.put({ ...cur, finished: !menuFor.finished, updatedAt: Date.now() })
+                  openMenu(null)
                   refresh()
                 }}
               >
@@ -226,25 +252,18 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
               <button
                 class="danger"
                 onClick={async () => {
-                  if (!confirmDelete.current) {
-                    confirmDelete.current = true
-                    setMenuFor({ ...menuFor })
+                  if (!confirmDelete) {
+                    setConfirmDelete(true)
                     return
                   }
-                  confirmDelete.current = false
                   await Books.remove(menuFor.id)
-                  setMenuFor(null)
+                  openMenu(null)
                   refresh()
                 }}
               >
-                {confirmDelete.current ? 'Confirmer la suppression' : 'Supprimer de la bibliothèque'}
+                {confirmDelete ? 'Confirmer la suppression' : 'Supprimer de la bibliothèque'}
               </button>
-              <button
-                onClick={() => {
-                  confirmDelete.current = false
-                  setMenuFor(null)
-                }}
-              >
+              <button onClick={() => openMenu(null)}>
                 Fermer
               </button>
             </div>
@@ -257,4 +276,3 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
   )
 }
 
-const confirmDelete = { current: false }

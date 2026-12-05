@@ -239,8 +239,17 @@ async function handleAudioRequest(req, res, bookId, voice) {
   if (!sections.length || !valid) return send(res, 400, 'Texte du livre invalide')
   const dir = join(AUDIO_DIR, bookId, voice)
   mkdirSync(dir, { recursive: true })
-  const job = { voice, createdAt: Date.now(), sections }
-  writeAtomic(join(dir, 'job.json'), JSON.stringify(job))
+  const previous = readJsonFile(join(dir, 'job.json'))
+  if (previous && JSON.stringify(previous.sections) === JSON.stringify(sections)) {
+    // Même texte (relance après une erreur, double appui, autre appareil) : on reprend là où le
+    // générateur s'était arrêté au lieu d'effacer des heures de chapitres déjà prêts.
+    const st = readJsonFile(join(dir, 'status.json'))
+    if (st && st.jobCreatedAt === previous.createdAt && st.state === 'error')
+      writeAtomic(join(dir, 'status.json'), JSON.stringify({ ...st, state: 'queued', error: null }))
+  } else {
+    const job = { voice, createdAt: Date.now(), sections }
+    writeAtomic(join(dir, 'job.json'), JSON.stringify(job))
+  }
   writeAtomic(join(dir, 'priority.json'), JSON.stringify({ start: Number(body.start) || 0 }))
   send(res, 202, audioStatus(bookId))
 }

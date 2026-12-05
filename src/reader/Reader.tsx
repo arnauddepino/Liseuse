@@ -5,6 +5,7 @@ import { Overlayer } from '../foliate/overlayer.js'
 import { Annotations, Books, KV, uid, type AnnotationRecord, type AudioUnitTiming, type BookRecord } from '../db'
 import * as CFI from '../foliate/epubcfi.js'
 import { Listen } from '../audio/Listen'
+import { getStatus, onStatus, syncNow } from '../sync'
 import {
   HIGHLIGHT_COLORS,
   THEMES,
@@ -62,6 +63,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const [loc, setLoc] = useState<Loc | null>(null)
   const locRef = useRef<Loc | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [missing, setMissing] = useState(false) // fichier du livre pas encore sur cet appareil
+  const [attempt, setAttempt] = useState(0)
   const [chrome, setChrome] = useState(false)
   const [panel, setPanel] = useState<PanelTab | null>(null)
   const [sheet, setSheet] = useState(false)
@@ -237,11 +240,14 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
 
   const deleteAnn = useCallback(
     async (a: AnnotationRecord) => {
-      await Annotations.remove(a)
+      // Le même passage surligné sur deux appareils donne deux enregistrements : on retire les deux,
+      // sinon le surlignage disparaîtrait de la page mais reviendrait à la réouverture.
+      const twins = (await Annotations.forBook(bookId)).filter((x) => x.id !== a.id && x.kind === a.kind && x.cfi === a.cfi)
+      for (const x of [a, ...twins]) await Annotations.remove(x)
       if (a.kind === 'highlight') await viewRef.current?.deleteAnnotation({ value: a.cfi }).catch(() => {})
       await refreshAnns()
     },
-    [refreshAnns],
+    [bookId, refreshAnns],
   )
 
   const createHighlight = useCallback(
@@ -330,10 +336,19 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       applySettings(s)
       const rec = await Books.get(bookId)
       const file = await Books.file(bookId)
-      if (!rec || !file) {
-        setError('Livre introuvable.')
+      if (cancelled) return
+      if (!rec || rec.deleted) {
+        setError('Ce livre ne fait plus partie de la bibliothèque.')
         return
       }
+      if (!file) {
+        // livre ajouté sur un autre appareil : son fichier arrive avec la synchronisation
+        setError(null)
+        setMissing(true)
+        syncNow()
+        return
+      }
+      setMissing(false)
       setRecord(rec)
       localPosAt.current = rec.positionAt ?? 0
       speed.current = await KV.get<Speed>('speed', { secPerPage: 0, secPerLoc: 0 })
@@ -369,9 +384,39 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       document.title = 'Lirr'
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookId])
+  }, [bookId, attempt])
+
+  // Fichier attendu : on réessaie dès que la synchronisation l'a apporté
+  useEffect(() => {
+    if (!missing) return
+    const onSynced = (e: Event) => {
+      if ((e as CustomEvent).detail.books.includes(bookId)) setAttempt((a) => a + 1)
+    }
+    window.addEventListener('liseuse:synced', onSynced)
+    return () => window.removeEventListener('liseuse:synced', onSynced)
+  }, [missing, bookId])
 
   const saveTimer = useRef<number>()
+  // Enregistrement de position en attente (on regroupe les pages tournées rapidement)
+  const pendingSave = useRef<(() => void) | null>(null)
+  const flushPosition = useCallback(() => {
+    window.clearTimeout(saveTimer.current)
+    const f = pendingSave.current
+    pendingSave.current = null
+    f?.()
+  }, [])
+  // Téléphone posé, changement d'appli, fermeture : la dernière page lue part tout de suite
+  useEffect(() => {
+    const onHide = () => document.visibilityState === 'hidden' && flushPosition()
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('pagehide', flushPosition)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('pagehide', flushPosition)
+      flushPosition() // retour à la bibliothèque
+    }
+  }, [flushPosition])
+
   function onRelocate(e: CustomEvent) {
     const d = e.detail
     const r = viewRef.current?.renderer
@@ -413,11 +458,12 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     window.clearTimeout(saveTimer.current)
     if (!userMoved.current) return
     setRemotePos(null)
-    saveTimer.current = window.setTimeout(() => {
+    pendingSave.current = () => {
       if (!l.cfi) return
       localPosAt.current = Date.now()
       Books.savePosition(bookId, l.cfi, l.fraction)
-    }, 800)
+    }
+    saveTimer.current = window.setTimeout(flushPosition, 800)
   }
 
   function onDraw(e: CustomEvent) {
@@ -722,6 +768,17 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
 
   // ------------------------------------------------------------------ rendu
 
+  if (missing && !error)
+    return (
+      <MissingFile
+        onClose={onClose}
+        onRetry={() => {
+          syncNow()
+          setAttempt((a) => a + 1)
+        }}
+      />
+    )
+
   if (error)
     return (
       <div class="reader-error">
@@ -965,3 +1022,34 @@ function setSearchSeed(t: string) {
   searchSeedGlobal = t
 }
 const searchSeed = { get value() { return searchSeedGlobal } }
+
+/** Livre connu mais dont le fichier n'est pas encore arrivé sur cet appareil. */
+function MissingFile({ onClose, onRetry }: { onClose: () => void; onRetry: () => void }) {
+  const [st, setSt] = useState(getStatus)
+  useEffect(() => {
+    const off = onStatus(setSt)
+    return () => {
+      off()
+    }
+  }, [])
+  const text = !st.configured
+    ? "Le fichier de ce livre n'est pas sur cet appareil, et la synchronisation n'est pas activée. Importe le fichier ici, ou connecte l'appareil à ton serveur."
+    : st.running
+      ? `Téléchargement du livre depuis ton serveur… ${st.detail ?? ''}`
+      : st.error
+        ? `Le livre n'a pas pu être téléchargé. Dernière erreur de synchronisation : ${st.error}.`
+        : "Le fichier de ce livre n'est pas encore sur ton serveur : ouvre Lirr sur l'appareil où tu l'as importé pour l'y envoyer."
+  return (
+    <div class="reader-error" role="status" aria-live="polite">
+      <p>{text}</p>
+      {st.configured && (
+        <button disabled={st.running} onClick={onRetry}>
+          Réessayer
+        </button>
+      )}
+      <button class="btn-primary" onClick={onClose}>
+        Retour à la bibliothèque
+      </button>
+    </div>
+  )
+}

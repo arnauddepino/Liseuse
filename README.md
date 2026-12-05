@@ -15,6 +15,7 @@ installable comme application depuis le navigateur.
 npm install
 npm run dev     # serveur de développement
 npm run build   # version de production dans dist/
+npm test        # tests (fusion entre appareils, serveur de synchro, génération audio)
 ```
 
 Chaque envoi sur `main` publie automatiquement l'appli sur GitHub Pages.

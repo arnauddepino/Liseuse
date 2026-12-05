@@ -116,6 +116,8 @@ export class Narrator extends EventTarget {
   private unitIdx = -1
   private url: string | null = null
   private waitTimer: number | undefined
+  /** Arrêté (bouton ✕, livre quitté) : plus aucun son ni changement d'état, même si un chargement finit après. */
+  private destroyed = false
   state: NarratorState = { playing: false, waiting: null, section: null, unit: null, rate: 1 }
 
   constructor(
@@ -135,6 +137,7 @@ export class Narrator extends EventTarget {
   }
 
   private set(p: Partial<NarratorState>) {
+    if (this.destroyed) return
     this.state = { ...this.state, ...p }
     this.dispatchEvent(new Event('change'))
   }
@@ -153,6 +156,7 @@ export class Narrator extends EventTarget {
   /** Démarre la lecture dans le chapitre `index`, à la phrase contenant (ou suivant) `cfi`. */
   async playFrom(index: number, startCfi?: string, compare?: (a: string, b: string) => number) {
     window.clearTimeout(this.waitTimer)
+    if (this.destroyed) return
     if (!this.status.indexes.includes(index)) {
       const n = this.nextIndex(index)
       if (n === null) return this.set({ waiting: 'Rien à lire après ce passage.' })
@@ -173,6 +177,8 @@ export class Narrator extends EventTarget {
       this.set({ playing: false, section: index, waiting: 'Chapitre absent de cet appareil (hors connexion).' })
       return
     }
+    // arrêté pendant le chargement du chapitre : on ne démarre pas
+    if (this.destroyed) return
     this.units = rec.units
     if (this.url) URL.revokeObjectURL(this.url)
     this.url = URL.createObjectURL(rec.blob)
@@ -188,6 +194,7 @@ export class Narrator extends EventTarget {
       if (this.audio.readyState >= 1) ok()
       else this.audio.addEventListener('loadedmetadata', () => ok(), { once: true })
     })
+    if (this.destroyed) return
     this.audio.currentTime = this.units[k]?.s ?? 0
     this.audio.playbackRate = this.state.rate
     await this.audio.play().catch(() => this.set({ playing: false }))
@@ -250,6 +257,7 @@ export class Narrator extends EventTarget {
   }
 
   destroy() {
+    this.destroyed = true
     window.clearTimeout(this.waitTimer)
     this.audio.pause()
     this.audio.removeAttribute('src')

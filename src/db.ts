@@ -99,12 +99,22 @@ export const Books = {
   async cover(id: string) {
     return (await db()).get('covers', id)
   },
+  /** Livres dont le fichier est sur cet appareil (les autres attendent la synchronisation). */
+  async fileIds(): Promise<Set<string>> {
+    return new Set((await (await db()).getAllKeys('files')).map(String))
+  },
+  /**
+   * Position de lecture. `updatedAt` n'est volontairement pas modifié : il date les informations
+   * générales (terminé, supprimé…). Sinon, une page tournée sur un appareil pas encore synchronisé
+   * annulerait « Terminé » ou une suppression faits plus tôt sur un autre appareil.
+   * La position a sa propre date (`positionAt`), envoyée et fusionnée à part.
+   */
   async savePosition(id: string, cfi: string, progress: number) {
     const d = await db()
     const b = await d.get('books', id)
     if (!b) return
     const now = Date.now()
-    await d.put('books', { ...b, cfi, progress, positionAt: now, lastReadAt: now, updatedAt: now })
+    await d.put('books', { ...b, cfi, progress, positionAt: now, lastReadAt: now })
     notifyChange()
   },
   async remove(id: string) {

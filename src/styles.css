@@ -76,7 +76,11 @@ input, select, textarea { font: inherit; color: inherit; }
 .book-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgb(0 0 0 / 0.35); }
 .book-progress > div { height: 100%; background: #e8c16f; }
 .badge { position: absolute; top: 6px; right: 6px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; padding: 2px 7px; border-radius: 999px; }
-.book-info { margin-top: 7px; cursor: pointer; }
+.book-info { margin-top: 7px; cursor: pointer; display: block; width: 100%; text-align: left; padding: 0; }
+.book-cover.remote > :is(.cover-img, .cover-gen) { opacity: 0.5; }
+.badge-remote { top: 50%; left: 50%; right: auto; transform: translate(-50%, -50%); white-space: nowrap; }
+.reader-error button:not(.btn-primary) { padding: 10px 20px; border-radius: 999px; background: color-mix(in srgb, var(--book-fg) 9%, transparent); }
+.reader-error button:disabled { opacity: 0.5; cursor: default; }
 .book-title { font-size: 14px; font-weight: 600; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .book-author { font-size: 12.5px; opacity: 0.65; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty { text-align: center; padding: 80px 20px; opacity: 0.75; line-height: 1.6; }
@@ -106,7 +110,8 @@ input, select, textarea { font: inherit; color: inherit; }
   background: #c0392b; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 75%, 0 100%);
 }
 .dimmer { position: fixed; inset: 0; background: #000; pointer-events: none; z-index: 50; }
-.reader-error { display: grid; place-items: center; height: 100%; text-align: center; padding: 20px; }
+.reader-error { display: grid; place-items: center; align-content: center; gap: 14px; height: 100%; text-align: center; padding: 20px; }
+.reader-error p { max-width: 34em; margin: 0; }
 
 .chrome-top, .chrome-bottom {
   position: absolute; left: 0; right: 0; z-index: 20; background: var(--book-ui);

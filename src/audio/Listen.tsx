@@ -158,6 +158,7 @@ export function Listen(p: Props) {
     const n = new Narrator(p.bookId, voice, vs, vs.jobCreatedAt)
     narr.current = n
     n.addEventListener('change', () => {
+      if (narr.current !== n) return // ancien lecteur remplacé ou arrêté
       setNs({ ...n.state })
       p.onUnit(n.state.unit, n.state.section)
     })

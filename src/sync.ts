@@ -169,39 +169,56 @@ async function syncOnce() {
       changedBooks.add(merged.bookId)
     }
     if (changedBooks.size || changedAnns) announce(changedBooks, changedAnns)
+    // Positions, surlignages et notes sont échangés : on le retient tout de suite, pour qu'un
+    // fichier qui ne passe pas (trop gros, coupure) n'oblige pas à tout renvoyer à chaque fois.
+    await KV.set('syncCursor', { lastRev: data.rev, lastPush: startedAt } satisfies SyncCursor)
 
-    // 3. Livres : chaque fichier est à la fois sur l'appareil et sur le serveur
+    // 3. Livres : chaque fichier est à la fois sur l'appareil et sur le serveur.
+    // Un livre en échec n'empêche pas les suivants de passer.
     const onServer = new Set(data.files)
     const books = (await d.getAll('books')).filter((b) => !b.deleted)
+    const failed: string[] = []
+    let lastError = ''
     for (const b of books) {
       const hasLocal = (await d.count('files', b.id)) > 0
-      if (!hasLocal && onServer.has(b.id)) {
-        setStatus({ detail: `Téléchargement : ${b.title}` })
-        const blob = await (await api(cfg, `/api/files/${b.id}`)).blob()
-        // Le lecteur a besoin d'un nom de fichier (avec l'extension) pour reconnaître le format
-        const file = new File([blob], `${b.id}.${b.format}`)
-        await d.put('files', file, b.id)
-        const cover = await coverOf(file)
-        if (cover) await d.put('covers', cover, b.id)
-        announce(new Set([b.id]), false)
-      } else if (hasLocal && !onServer.has(b.id)) {
-        setStatus({ detail: `Envoi : ${b.title}` })
-        const blob = (await d.get('files', b.id))!
-        await api(cfg, `/api/files/${b.id}`, { method: 'PUT', body: blob })
+      try {
+        if (!hasLocal && onServer.has(b.id)) {
+          setStatus({ detail: `Téléchargement : ${b.title}` })
+          const blob = await (await api(cfg, `/api/files/${b.id}`)).blob()
+          // livre supprimé pendant le téléchargement : on ne garde pas le fichier
+          if ((await d.get('books', b.id))?.deleted) continue
+          // Le lecteur a besoin d'un nom de fichier (avec l'extension) pour reconnaître le format
+          const file = new File([blob], `${b.id}.${b.format}`)
+          await d.put('files', file, b.id)
+          const cover = await coverOf(file)
+          if (cover) await d.put('covers', cover, b.id)
+          announce(new Set([b.id]), false)
+        } else if (hasLocal && !onServer.has(b.id)) {
+          setStatus({ detail: `Envoi : ${b.title}` })
+          const blob = (await d.get('files', b.id))!
+          await api(cfg, `/api/files/${b.id}`, { method: 'PUT', body: blob })
+        }
+      } catch (e) {
+        failed.push(b.title)
+        lastError = errorText(e)
       }
     }
 
-    await KV.set('syncCursor', { lastRev: data.rev, lastPush: startedAt } satisfies SyncCursor)
-    setStatus({ running: false, detail: null, error: null, lastSyncAt: Date.now() })
+    const error = failed.length
+      ? `${failed.length > 1 ? `${failed.length} livres non transférés` : `« ${failed[0]} » non transféré`} (${lastError})`
+      : null
+    setStatus({ running: false, detail: null, error, lastSyncAt: Date.now() })
     await KV.set('syncLastAt', Date.now())
   } catch (e) {
-    const msg = (e as Error).message
-    setStatus({
-      running: false,
-      detail: null,
-      error: msg === 'Failed to fetch' || e instanceof TypeError ? 'Serveur injoignable' : msg,
-    })
+    setStatus({ running: false, detail: null, error: errorText(e) })
   }
+}
+
+function errorText(e: unknown) {
+  const msg = (e as Error)?.message ?? String(e)
+  if (msg === 'Failed to fetch' || e instanceof TypeError) return 'Serveur injoignable'
+  if (msg.includes('(413)')) return 'fichier trop volumineux pour le serveur'
+  return msg
 }
 
 function announce(books: Set<string>, annotations: boolean) {
@@ -219,7 +236,12 @@ export async function startAutoSync() {
   // Un changement local part quelques secondes après (on regroupe les pages tournées)
   window.addEventListener('liseuse:changed', () => {
     window.clearTimeout(debounce)
-    debounce = window.setTimeout(() => syncNow(), 5000)
+    // Appli en arrière-plan (téléphone posé, autre appli) : les minuteries y sont suspendues,
+    // on envoie donc tout de suite, sinon l'autre appareil ne verrait pas la dernière page lue.
+    if (document.visibilityState === 'hidden') {
+      debounce = undefined
+      syncNow()
+    } else debounce = window.setTimeout(() => syncNow(), 5000)
   })
   // Retour sur l'appli, retour du réseau, et toutes les minutes tant que l'appli est affichée
   document.addEventListener('visibilitychange', () => {

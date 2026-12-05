@@ -218,6 +218,10 @@ def main():
             try:
                 run_job(tts, voice_dir, job)
             except Exception as e:
+                if not voice_dir.exists():
+                    # livre supprimé pendant la génération : rien à signaler, on passe au suivant
+                    log(f"Livre {voice_dir.parent.name} supprimé pendant la génération : abandon")
+                    continue
                 traceback.print_exc()
                 st = read_json(voice_dir / "status.json") or {"jobCreatedAt": job["createdAt"], "sections": []}
                 st.update(state="error", error=str(e)[:300])
