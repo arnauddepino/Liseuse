@@ -50,7 +50,7 @@ export async function downloadAll(bookId: string, voice: string, onProgress?: (d
     onProgress?.(done, ready.length)
     const key = `${bookId}/${voice}/${String(i).padStart(3, '0')}`
     const cached = await d.get('audio', key)
-    if (!cached || cached.savedAt < st.jobCreatedAt) await loadSection(bookId, voice, i, st.jobCreatedAt)
+    if (!cached || cached.savedAt < st.jobCreatedAt) await loadSection(bookId, voice, i, st.jobCreatedAt, true)
     done++
   }
   onProgress?.(done, ready.length)

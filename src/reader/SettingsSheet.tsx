@@ -239,7 +239,7 @@ export function SettingsSheet(props: { settings: ReaderSettings; onChange: (s: R
             <p class="muted small">
               L'audio des chapitres écoutés ou téléchargés reste sur l'appareil pour l'écoute hors ligne. Avec la seconde option,
               il est retiré automatiquement des livres marqués « Terminé » (environ 30 Mo par heure d'écoute). Il reste toujours
-              sur ton serveur : tu peux le récupérer à tout moment.
+              sur ton serveur : un livre terminé s'écoute alors en streaming, sans rien réenregistrer sur l'appareil.
             </p>
             <AudioSpace />
           </div>

@@ -1,6 +1,7 @@
 // Écoute des livres : échange avec le générateur audio du serveur, cache hors ligne et lecture.
 
-import { KV, db, type AudioUnitTiming } from '../db'
+import { Books, KV, db, type AudioUnitTiming } from '../db'
+import { loadSettings } from '../reader/settings'
 import { getConfig, type SyncConfig } from '../sync'
 import type { SectionUnits } from './extract'
 
@@ -79,19 +80,43 @@ export const preferredVoice = (bookId: string) => KV.get<string | null>(`audioVo
 
 const pad = (n: number) => String(n).padStart(3, '0')
 
-/** Audio d'un chapitre : depuis l'appareil s'il a déjà été téléchargé, sinon depuis le serveur. */
-export async function loadSection(bookId: string, voice: string, index: number, generatedAt?: number) {
+/**
+ * Faut-il garder l'audio de ce livre sur l'appareil ? Non pour un livre terminé quand le réglage
+ * « Supprimer quand le livre est terminé » est choisi : il s'écoute alors en streaming depuis le
+ * serveur, qui garde toujours tout l'audio généré.
+ */
+export async function keepOnDevice(bookId: string) {
+  const [settings, book] = await Promise.all([loadSettings(), Books.get(bookId)])
+  return !(settings.audioCleanup === 'finished' && book?.finished)
+}
+
+/** Chapitres écoutés en streaming : gardés en mémoire seulement (chapitre en cours et suivant). */
+const streamed = new Map<string, AudioRecord>()
+const STREAM_KEEP = 3
+
+type AudioRecord = { blob: Blob; units: AudioUnitTiming[]; savedAt: number }
+
+/** Audio d'un chapitre : depuis l'appareil s'il y est, sinon depuis le serveur (enregistré sur l'appareil ou non selon le réglage). */
+export async function loadSection(bookId: string, voice: string, index: number, generatedAt?: number, store?: boolean) {
   const key = `${bookId}/${voice}/${pad(index)}`
+  const fresh = (r?: AudioRecord) => !!r && (!generatedAt || r.savedAt >= generatedAt)
   const d = await db()
   const cached = await d.get('audio', key)
-  if (cached && (!generatedAt || cached.savedAt >= generatedAt)) return cached
+  if (fresh(cached)) return cached!
+  const mem = streamed.get(key)
+  if (fresh(mem)) return mem!
   const cfg = await requireConfig()
   const [audio, timing] = await Promise.all([
     call(cfg, `/api/audio/${bookId}/${voice}/${pad(index)}.m4a`).then((r) => r.blob()),
     call(cfg, `/api/audio/${bookId}/${voice}/${pad(index)}.json`).then((r) => r.json() as Promise<{ units: AudioUnitTiming[] }>),
   ])
-  const rec = { blob: new Blob([audio], { type: 'audio/mp4' }), units: timing.units, savedAt: Date.now() }
-  await d.put('audio', rec, key)
+  const rec: AudioRecord = { blob: new Blob([audio], { type: 'audio/mp4' }), units: timing.units, savedAt: Date.now() }
+  if (store ?? (await keepOnDevice(bookId))) await d.put('audio', rec, key)
+  else {
+    streamed.delete(key)
+    streamed.set(key, rec)
+    while (streamed.size > STREAM_KEEP) streamed.delete(streamed.keys().next().value!)
+  }
   return rec
 }
 
@@ -174,7 +199,7 @@ export class Narrator extends EventTarget {
     try {
       rec = await loadSection(this.bookId, this.voice, index, this.jobAt)
     } catch {
-      this.set({ playing: false, section: index, waiting: 'Chapitre absent de cet appareil (hors connexion).' })
+      this.set({ playing: false, section: index, waiting: navigator.onLine ? 'Serveur injoignable : chapitre impossible à charger.' : 'Chapitre absent de cet appareil (hors connexion).' })
       return
     }
     // arrêté pendant le chargement du chapitre : on ne démarre pas
