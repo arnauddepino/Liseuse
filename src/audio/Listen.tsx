@@ -6,7 +6,9 @@ import {
   Narrator,
   VOICES,
   audioStatus,
+  loadPreview,
   preferredVoice,
+  preloadPreviews,
   requestAudio,
   voiceName,
   type AudioStatus,
@@ -45,6 +47,58 @@ export function Listen(p: Props) {
   const [local, setLocal] = useState<{ chapters: number; bytes: number } | null>(null)
   const [offline, setOffline] = useState<string | null>(null)
   const [dl, setDl] = useState<string | null>(null)
+  // extraits de voix : disponibles sur l'appareil, et celui en cours d'écoute
+  const [previews, setPreviews] = useState<string[]>([])
+  const [previewDates, setPreviewDates] = useState<Record<string, number>>({})
+  const [previewing, setPreviewing] = useState<string | null>(null)
+  const [previewMsg, setPreviewMsg] = useState<string | null>(null)
+  const previewAudio = useRef<HTMLAudioElement | null>(null)
+  const stopPreview = () => {
+    const a = previewAudio.current
+    if (a) {
+      a.pause()
+      if (a.src) URL.revokeObjectURL(a.src)
+      previewAudio.current = null
+    }
+    setPreviewing(null)
+  }
+  async function playPreview(v: string) {
+    const wasPlaying = previewing === v
+    stopPreview()
+    if (wasPlaying) return // second appui : arrêt
+    setPreviewMsg(null)
+    try {
+      const blob = await loadPreview(v, previewDates[v])
+      if (!blob) {
+        setPreviewMsg(`Extrait de ${voiceName(v)} pas encore disponible.`)
+        return
+      }
+      const a = new Audio(URL.createObjectURL(blob))
+      previewAudio.current = a
+      a.addEventListener('ended', () => previewAudio.current === a && stopPreview())
+      setPreviewing(v)
+      await a.play()
+    } catch {
+      stopPreview()
+      setPreviewMsg("Impossible de lire l'extrait (serveur injoignable ?).")
+    }
+  }
+  // fenêtre ouverte avant la génération : extraits mis sur l'appareil pour une écoute immédiate
+  useEffect(() => {
+    if (!p.open) {
+      stopPreview()
+      return
+    }
+    let alive = true
+    preloadPreviews((v) => alive && setPreviews(v))
+      .then((list) => alive && setPreviewDates(list))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [p.open])
+  useEffect(() => () => stopPreview(), [])
+
   const refreshLocal = async () => {
     setLocal(await localAudio(p.bookId))
     setOffline(await offlineVoice(p.bookId))
@@ -137,6 +191,7 @@ export function Listen(p: Props) {
   }
 
   async function generate() {
+    stopPreview()
     setError(null)
     try {
       setPrep('Préparation du texte…')
@@ -209,21 +264,38 @@ export function Listen(p: Props) {
               <>
                 <p class="muted small">
                   Ton serveur génère l'audio chapitre par chapitre, en commençant par celui que tu lis. Tu pourras écouter dès que
-                  le premier est prêt, en général quelques minutes.
+                  le premier est prêt, en général quelques minutes. Touche une voix pour entendre un extrait.
                 </p>
                 <div class="voice-list">
-                  {voices.map((v) => (
-                    <button key={v.id} class={`voice ${voice === v.id ? 'on' : ''}`} onClick={() => setVoice(v.id)}>
-                      {v.name}
-                      {v.group === 'top' && <small> recommandée</small>}
-                    </button>
-                  ))}
+                  {voices.map((v) => {
+                    const has = previews.includes(v.id) || v.id in previewDates
+                    return (
+                      <button
+                        key={v.id}
+                        class={`voice ${voice === v.id ? 'on' : ''}`}
+                        aria-pressed={voice === v.id}
+                        title={has ? `Choisir ${v.name} et écouter un extrait` : `Choisir ${v.name}`}
+                        onClick={() => {
+                          setVoice(v.id)
+                          if (has) playPreview(v.id)
+                        }}
+                      >
+                        {has && <span class="voice-play" aria-hidden="true">{previewing === v.id ? '■' : '▶'}</span>}
+                        {v.name}
+                        {v.group === 'top' && <small> recommandée</small>}
+                      </button>
+                    )
+                  })}
                   {!showAll && (
                     <button class="voice more" onClick={() => setShowAll(true)}>
                       Autres voix…
                     </button>
                   )}
                 </div>
+                {previewMsg && <p class="small warn-text">{previewMsg}</p>}
+                {status && !previews.length && !Object.keys(previewDates).length && (
+                  <p class="small muted">Extraits des voix en préparation sur ton serveur.</p>
+                )}
                 <div class="modal-actions">
                   <button class="btn-primary" disabled={!!prep || !status} onClick={generate}>
                     {prep ?? `Générer l'audio avec ${voiceName(voice)}`}

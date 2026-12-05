@@ -7,6 +7,9 @@ Deux conteneurs :
 - **audio** (Python) : génère l'audio des livres avec la voix Phonon de Gradium, en local, sur le
   processeur. Un fichier par chapitre (AAC) et le minutage de chaque phrase.
 
+Au démarrage, le générateur prépare aussi un extrait de deux phrases par voix (`data/previews/`),
+que l'appli fait écouter avant de choisir la voix d'un livre.
+
 Données : `data/state.json` (écrit de façon atomique), `data/files/` (un fichier par livre),
 `data/audio/<livre>/<voix>/` (audio). Modèle de voix : `models/`.
 

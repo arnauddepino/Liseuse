@@ -242,6 +242,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .voice.on { background: var(--accent, #8B5A2B); color: #fff; }
 .voice small { opacity: 0.8; }
 .voice.more { opacity: 0.7; }
+.voice-play { display: inline-block; width: 1.1em; margin-right: 4px; font-size: 0.8em; opacity: 0.8; }
 .warn-text { color: #c0392b; }
 .gen-progress { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 .gen-progress .bar { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--book-fg) 12%, transparent); overflow: hidden; }

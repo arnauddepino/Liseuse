@@ -31,6 +31,7 @@ if (SECRET.length < 24) {
 
 const FILES_DIR = join(DATA_DIR, 'files')
 const AUDIO_DIR = join(DATA_DIR, 'audio')
+const PREVIEW_DIR = join(DATA_DIR, 'previews') // extraits de voix, écrits par le générateur
 const VOICE_RE = /^[a-z]{2,20}$/
 const STATE_FILE = join(DATA_DIR, 'state.json')
 mkdirSync(FILES_DIR, { recursive: true })
@@ -271,6 +272,25 @@ function handleAudioFile(req, res, bookId, voice, name) {
   createReadStream(p).pipe(res)
 }
 
+/** Extraits disponibles : voix -> date de génération (pour savoir si la copie de l'appareil est à jour). */
+function previewList() {
+  const voices = {}
+  if (existsSync(PREVIEW_DIR))
+    for (const f of readdirSync(PREVIEW_DIR)) {
+      const m = f.match(/^([a-z]{2,20})\.m4a$/)
+      if (m) voices[m[1]] = Math.round(statSync(join(PREVIEW_DIR, f)).mtimeMs)
+    }
+  return { voices }
+}
+
+function handlePreviewFile(req, res, voice) {
+  const p = join(PREVIEW_DIR, `${voice}.m4a`)
+  if (!existsSync(p)) return send(res, 404, 'Extrait pas encore prêt')
+  res.writeHead(200, { 'Content-Type': 'audio/mp4', 'Content-Length': statSync(p).size })
+  if (req.method === 'HEAD') return res.end()
+  createReadStream(p).pipe(res)
+}
+
 const server = createServer(async (req, res) => {
   try {
     cors(req, res)
@@ -283,6 +303,9 @@ const server = createServer(async (req, res) => {
     if (!authorized(req)) return send(res, 401, 'Clé secrète incorrecte')
 
     if (url.pathname === '/api/sync' && req.method === 'POST') return await handleSync(req, res)
+    if (url.pathname === '/api/previews' && req.method === 'GET') return send(res, 200, previewList())
+    const pv = url.pathname.match(/^\/api\/previews\/([a-z]{2,20})\.m4a$/)
+    if (pv && (req.method === 'GET' || req.method === 'HEAD')) return handlePreviewFile(req, res, pv[1])
     let a = url.pathname.match(/^\/api\/audio\/([0-9a-f]{16})$/)
     if (a && req.method === 'GET') return send(res, 200, audioStatus(a[1]))
     a = url.pathname.match(/^\/api\/audio\/([0-9a-f]{16})\/([a-z]{2,20})(\/priority)?$/)

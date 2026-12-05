@@ -80,6 +80,46 @@ export const preferredVoice = (bookId: string) => KV.get<string | null>(`audioVo
 
 const pad = (n: number) => String(n).padStart(3, '0')
 
+// ------------------------------------------------------------------ extraits de voix
+// Deux phrases par voix, générées une fois par le serveur et gardées sur l'appareil :
+// on écoute une voix avant de lancer la génération d'un livre entier.
+
+const previewKey = (voice: string) => `preview/${voice}`
+
+/** Voix dont un extrait existe sur le serveur, avec sa date de génération. */
+export async function previewList(): Promise<Record<string, number>> {
+  const cfg = await requireConfig()
+  return ((await (await call(cfg, '/api/previews')).json()) as { voices: Record<string, number> }).voices
+}
+
+/** Extrait d'une voix : depuis l'appareil si la copie est à jour, sinon depuis le serveur. */
+export async function loadPreview(voice: string, generatedAt?: number): Promise<Blob | null> {
+  const d = await db()
+  const cached = await d.get('audio', previewKey(voice))
+  if (cached && (!generatedAt || cached.savedAt >= generatedAt)) return cached.blob
+  if (!generatedAt) return null
+  const cfg = await requireConfig()
+  const blob = new Blob([await (await call(cfg, `/api/previews/${voice}.m4a`)).blob()], { type: 'audio/mp4' })
+  // date du serveur (et non de l'appareil) : pas de nouveau téléchargement si les horloges diffèrent
+  await d.put('audio', { blob, units: [], savedAt: generatedAt }, previewKey(voice))
+  return blob
+}
+
+/** Met sur l'appareil les extraits manquants ou périmés (écoute immédiate, même hors connexion). */
+export async function preloadPreviews(onReady?: (voices: string[]) => void) {
+  const d = await db()
+  const local = async () =>
+    (await d.getAllKeys('audio', IDBKeyRange.bound('preview/', 'preview/\uffff'))).map((k) => String(k).slice(8))
+  onReady?.(await local())
+  const list = await previewList()
+  // la voix recommandée d'abord, puis l'ordre de la liste
+  for (const v of VOICES.map((x) => x.id).filter((id) => id in list)) {
+    await loadPreview(v, list[v]).catch(() => {})
+    onReady?.(await local())
+  }
+  return list
+}
+
 /**
  * Faut-il garder l'audio de ce livre sur l'appareil ? Non pour un livre terminé quand le réglage
  * « Supprimer quand le livre est terminé » est choisi : il s'écoute alors en streaming depuis le

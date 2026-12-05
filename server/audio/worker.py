@@ -30,6 +30,7 @@ import numpy as np
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 AUDIO_DIR = DATA_DIR / "audio"
+PREVIEW_DIR = DATA_DIR / "previews"  # extraits pour choisir une voix : <voix>.m4a et <voix>.json
 MODEL_DIR = Path(os.environ.get("MODEL_DIR", "/models/phonon-40m-fr"))
 THREADS = int(os.environ.get("THREADS", "4"))
 MODEL_REPO = "gradium/phonon-40m-fr"
@@ -41,6 +42,12 @@ VOICES = {
     "helene": "Hélène", "lilou": "Lilou", "tiphaine": "Tiphaine", "maelys": "Maëlys", "ninon": "Ninon",
     "lucien": "Lucien", "noemie": "Noémie", "coralie": "Coralie", "orianne": "Orianne", "jules": "Jules",
 }
+
+# Texte des extraits (modifier ce texte régénère les extraits au prochain démarrage)
+PREVIEW_TEXT = [
+    "Il était une fois, au bord d'un lac tranquille, une maison que personne n'osait approcher.",
+    "« Tu entends ce bruit ? » demanda-t-elle à voix basse, tandis que la nuit tombait sur le village.",
+]
 
 GAP_SENTENCE = 0.30  # silence entre deux phrases (secondes)
 GAP_PARAGRAPH = 0.65  # silence entre deux paragraphes
@@ -152,6 +159,33 @@ def generate_section(tts, voice_name: str, section: dict, dest_dir: Path) -> flo
     return len(audio) / sr
 
 
+def ensure_previews(tts):
+    """Deux phrases par voix, générées une fois : l'appli les fait écouter avant de choisir."""
+    PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    for vid, name in VOICES.items():
+        meta = read_json(PREVIEW_DIR / f"{vid}.json")
+        if meta and meta.get("text") == PREVIEW_TEXT and (PREVIEW_DIR / f"{vid}.m4a").exists():
+            continue
+        try:
+            sr = tts.sample_rate
+            parts = [np.zeros(int(0.15 * sr), np.float32)]
+            for k, text in enumerate(PREVIEW_TEXT):
+                if k:
+                    parts.append(np.zeros(int(GAP_SENTENCE * sr), np.float32))
+                parts.append(np.asarray(tts.synth(clean_text(text), voice=name), dtype=np.float32).reshape(-1))
+            parts.append(np.zeros(int(0.3 * sr), np.float32))
+            audio = np.concatenate(parts)
+            peak = float(np.max(np.abs(audio))) if len(audio) else 0
+            if peak > 0.99:
+                audio = audio * (0.99 / peak)
+            encode_m4a(audio, sr, PREVIEW_DIR / f"{vid}.m4a")
+            write_atomic(PREVIEW_DIR / f"{vid}.json", json.dumps({"text": PREVIEW_TEXT}, ensure_ascii=False))
+            log(f"Extrait prêt : {name}")
+        except Exception:
+            # un extrait raté ne doit pas empêcher la génération des livres
+            traceback.print_exc()
+
+
 def pending_jobs():
     for job_path in sorted(AUDIO_DIR.glob("*/*/job.json")):
         voice_dir = job_path.parent
@@ -211,6 +245,7 @@ def main():
     ensure_model()
     tts = load_tts()
     log(f"Générateur audio prêt (Phonon, {THREADS} cœurs)")
+    ensure_previews(tts)
     while True:
         busy = False
         for voice_dir, job in pending_jobs():

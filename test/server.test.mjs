@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -76,4 +76,18 @@ test("relancer la génération après une erreur reprend au lieu d'effacer les c
   await new Promise((r) => setTimeout(r, 5))
   await call(`/api/audio/${BOOK}/helene`, { start: 0, sections: sections.slice(0, 2) })
   assert.notEqual(JSON.parse(readFileSync(join(dir, 'job.json'), 'utf8')).createdAt, job.createdAt)
+})
+
+test('extraits de voix : liste et fichier', async () => {
+  const empty = await (await call('/api/previews', undefined, 'GET')).json()
+  assert.deepEqual(empty.voices, {})
+  assert.equal((await call('/api/previews/helene.m4a', undefined, 'GET')).status, 404)
+  mkdirSync(join(DATA, 'previews'), { recursive: true })
+  writeFileSync(join(DATA, 'previews', 'helene.m4a'), 'audio')
+  const list = await (await call('/api/previews', undefined, 'GET')).json()
+  assert.ok(list.voices.helene > 0)
+  const r = await call('/api/previews/helene.m4a', undefined, 'GET')
+  assert.equal(r.status, 200)
+  assert.equal(await r.text(), 'audio')
+  assert.equal((await fetch(`${URL_}/api/previews`)).status, 401, 'clé exigée')
 })
