@@ -1,7 +1,9 @@
-import { useState } from 'preact/hooks'
+import { useEffect, useState } from 'preact/hooks'
+import { db } from '../db'
+import { formatSize } from '../audio/offline'
 import { DEFAULTS, FONTS, THEMES, type ReaderSettings, type TapAction, type ThemeId } from './settings'
 
-type Tab = 'texte' | 'page' | 'gestes' | 'infos'
+type Tab = 'texte' | 'page' | 'gestes' | 'infos' | 'ecoute'
 
 function Stepper(props: {
   label: string
@@ -27,6 +29,30 @@ function Stepper(props: {
         </button>
       </div>
     </div>
+  )
+}
+
+/** Place prise par l'audio sur l'appareil, tous livres confondus. */
+function AudioSpace() {
+  const [info, setInfo] = useState<{ chapters: number; bytes: number } | null>(null)
+  const measure = async () => {
+    const d = await db()
+    let chapters = 0
+    let bytes = 0
+    for (let c = await d.transaction('audio').store.openCursor(); c; c = await c.continue()) {
+      chapters++
+      bytes += c.value.blob.size
+    }
+    setInfo({ chapters, bytes })
+  }
+  useEffect(() => {
+    measure()
+  }, [])
+  if (!info) return null
+  return (
+    <p class="small">
+      Actuellement : {info.chapters} chapitre(s) audio, {formatSize(info.bytes)}.
+    </p>
   )
 }
 
@@ -80,6 +106,7 @@ export function SettingsSheet(props: { settings: ReaderSettings; onChange: (s: R
               ['page', 'Page'],
               ['gestes', 'Gestes'],
               ['infos', 'Écran'],
+              ['ecoute', 'Écoute'],
             ] as [Tab, string][]
           ).map(([id, l]) => (
             <button key={id} class={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
@@ -191,6 +218,30 @@ export function SettingsSheet(props: { settings: ReaderSettings; onChange: (s: R
             <Toggle label="Touches de volume pour tourner les pages" hint="(appli Android)" value={s.volumeKeys} onChange={(v) => up('volumeKeys', v)} />
             <p class="muted small">Appui bref : menu ou page suivante selon la zone. Appui prolongé sur un mot : sélection, surlignage et notes.</p>
             <p class="muted small">Glisser horizontalement tourne aussi les pages. Flèches et barre d'espace au clavier.</p>
+          </div>
+        )}
+
+        {tab === 'ecoute' && (
+          <div class="sheet-body">
+            <p>Audio sur cet appareil</p>
+            <div class="seg col">
+              {(
+                [
+                  ['never', 'Toujours le garder'],
+                  ['finished', 'Supprimer quand le livre est terminé'],
+                ] as [ReaderSettings['audioCleanup'], string][]
+              ).map(([v, l]) => (
+                <button key={v} class={s.audioCleanup === v ? 'on' : ''} onClick={() => up('audioCleanup', v)}>
+                  {l}
+                </button>
+              ))}
+            </div>
+            <p class="muted small">
+              L'audio des chapitres écoutés ou téléchargés reste sur l'appareil pour l'écoute hors ligne. Avec la seconde option,
+              il est retiré automatiquement des livres marqués « Terminé » (environ 30 Mo par heure d'écoute). Il reste toujours
+              sur ton serveur : tu peux le récupérer à tout moment.
+            </p>
+            <AudioSpace />
           </div>
         )}
 

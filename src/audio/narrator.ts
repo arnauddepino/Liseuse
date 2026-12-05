@@ -166,7 +166,13 @@ export class Narrator extends EventTarget {
       return
     }
     this.set({ waiting: null })
-    const rec = await loadSection(this.bookId, this.voice, index, this.jobAt)
+    let rec
+    try {
+      rec = await loadSection(this.bookId, this.voice, index, this.jobAt)
+    } catch {
+      this.set({ playing: false, section: index, waiting: 'Chapitre absent de cet appareil (hors connexion).' })
+      return
+    }
     this.units = rec.units
     if (this.url) URL.revokeObjectURL(this.url)
     this.url = URL.createObjectURL(rec.blob)

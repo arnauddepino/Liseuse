@@ -5,12 +5,14 @@ import { Reader } from './reader/Reader'
 import './styles.css'
 import { applyThemeVars, loadSettings } from './reader/settings'
 import { consumeConnectLink, startAutoSync } from './sync'
+import { startAudioMaintenance } from './audio/offline'
 
 loadSettings().then(applyThemeVars)
 
 // Ouverture par un lien « Connecter un autre appareil » : on enregistre la configuration
 const connecting = /^#\/connexion\?/.test(location.hash)
 consumeConnectLink().finally(() => startAutoSync())
+startAudioMaintenance()
 
 const parse = () => {
   const m = location.hash.match(/^#\/livre\/([0-9a-f]+)/)

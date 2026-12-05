@@ -245,3 +245,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .listen-bar .play { font-size: 22px; }
 .listen-bar .rate { padding: 6px 10px; border-radius: 10px; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--book-fg) 7%, transparent); }
 .listen-wait { padding: 0 6px; opacity: 0.8; max-width: 40vw; }
+.seg.col { flex-direction: column; align-items: stretch; width: 100%; margin: 6px 0; }
+.seg.col button { text-align: left; padding: 10px 12px; }
+.offline-box { margin: 10px 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--book-fg) 5%, transparent); display: flex; flex-direction: column; gap: 8px; }
+.row-buttons { display: flex; flex-wrap: wrap; gap: 8px; }

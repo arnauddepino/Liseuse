@@ -41,6 +41,8 @@ export interface ReaderSettings {
   showPages: boolean
   showPercent: boolean
   showTimeLeft: boolean
+  /** Audio des livres sur l'appareil : jamais supprimé automatiquement, ou supprimé quand le livre est terminé */
+  audioCleanup: 'never' | 'finished'
 }
 
 export const DEFAULTS: ReaderSettings = {
@@ -73,6 +75,7 @@ export const DEFAULTS: ReaderSettings = {
   showPages: true,
   showPercent: true,
   showTimeLeft: true,
+  audioCleanup: 'never',
 }
 
 export const THEMES: Record<ThemeId, { label: string; bg: string; fg: string; link: string; ui: string; dark: boolean }> = {

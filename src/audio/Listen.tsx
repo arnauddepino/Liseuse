@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { AudioUnitTiming } from '../db'
+import { KV, type AudioUnitTiming } from '../db'
 import { extractBook } from './extract'
+import { downloadAll, formatSize, freeAudio, localAudio, offlineVoice } from './offline'
 import {
   Narrator,
   VOICES,
@@ -40,16 +41,34 @@ export function Listen(p: Props) {
   const voiceRef = useRef(voice)
   voiceRef.current = voice
   const [ns, setNs] = useState<NarratorState | null>(null)
+  // audio sur l'appareil
+  const [local, setLocal] = useState<{ chapters: number; bytes: number } | null>(null)
+  const [offline, setOffline] = useState<string | null>(null)
+  const [dl, setDl] = useState<string | null>(null)
+  const refreshLocal = async () => {
+    setLocal(await localAudio(p.bookId))
+    setOffline(await offlineVoice(p.bookId))
+  }
 
   const refresh = async () => {
-    try {
-      const s = await audioStatus(p.bookId)
+    const apply = (s: AudioStatus) => {
       setStatus(s)
       statusRef.current = s
-      setError(null)
       if (narr.current && s[narr.current.voice]) narr.current.updateStatus(s[narr.current.voice])
       return s
+    }
+    try {
+      const s = apply(await audioStatus(p.bookId))
+      setError(null)
+      KV.set(`audioStatus:${p.bookId}`, s) // pour l'écoute hors connexion
+      return s
     } catch (e) {
+      // hors connexion : on lit ce qui est déjà sur l'appareil
+      const cached = await KV.get<AudioStatus | null>(`audioStatus:${p.bookId}`, null)
+      if (cached && Object.keys(cached).length) {
+        setError('Hors connexion : seuls les chapitres déjà sur cet appareil peuvent être écoutés.')
+        return apply(cached)
+      }
       setError((e as Error).message === 'Failed to fetch' ? 'Serveur injoignable.' : (e as Error).message)
       return null
     }
@@ -59,6 +78,10 @@ export function Listen(p: Props) {
   useEffect(() => {
     preferredVoice(p.bookId).then((v) => v && setVoice(v))
   }, [p.bookId])
+
+  useEffect(() => {
+    if (p.open) refreshLocal()
+  }, [p.open])
 
   useEffect(() => {
     if (!p.open && !narr.current) return
@@ -90,6 +113,28 @@ export function Listen(p: Props) {
   )
 
   const vs = status?.[voice]
+
+  async function download() {
+    setError(null)
+    try {
+      const r = await downloadAll(p.bookId, voice, (d, t) => setDl(`Téléchargement… ${d}/${t} chapitres`))
+      setDl(
+        r.ready < r.total
+          ? `${r.ready} chapitres sur l'appareil. Les ${r.total - r.ready} autres se téléchargeront dès qu'ils seront prêts, pendant que Lirr est ouverte.`
+          : 'Tout le livre est sur cet appareil : écoute possible sans connexion.',
+      )
+    } catch (e) {
+      setDl(null)
+      setError((e as Error).message === 'Failed to fetch' ? 'Serveur injoignable.' : (e as Error).message)
+    }
+    refreshLocal()
+  }
+
+  async function free() {
+    await freeAudio(p.bookId)
+    setDl('Audio retiré de cet appareil. Il reste sur ton serveur.')
+    refreshLocal()
+  }
 
   async function generate() {
     setError(null)
@@ -213,6 +258,21 @@ export function Listen(p: Props) {
                     </span>
                   </div>
                 )}
+                <div class="offline-box">
+                  <span class="small">
+                    Sur cet appareil : {local ? `${local.chapters} chapitre(s), ${formatSize(local.bytes)}` : '…'}
+                    {offline === voice && ' · écoute hors ligne activée'}
+                  </span>
+                  {dl && <span class="small muted">{dl}</span>}
+                  <div class="row-buttons">
+                    {offline !== voice || (local && vs && local.chapters < vs.done) ? (
+                      <button disabled={!startReady || !!dl?.startsWith('Téléchargement')} onClick={download}>
+                        ⤓ Télécharger tout le livre
+                      </button>
+                    ) : null}
+                    {(local?.chapters ?? 0) > 0 || offline ? <button onClick={free}>Libérer l'espace</button> : null}
+                  </div>
+                </div>
                 <div class="modal-actions">
                   <button class="btn-primary" disabled={!startReady} onClick={listen}>
                     {startReady ? '▶ Écouter depuis ici' : 'Premier chapitre en préparation…'}
