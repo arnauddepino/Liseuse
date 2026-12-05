@@ -1,13 +1,14 @@
-// Serveur de Lirr : synchronisation entre appareils et accès à l'audio généré.
+// Serveur de Lirr : bibliothèque familiale, synchronisation entre appareils et audio généré.
 // Node.js seul, sans dépendance : un fichier JSON pour les données, un dossier pour les livres.
 //
 // Variables d'environnement :
-//   SYNC_SECRET      clé secrète partagée avec l'appli (obligatoire, 24 caractères minimum)
+//   SYNC_SECRET      clé de l'administrateur (obligatoire, 24 caractères minimum)
+//   ADMIN_NAME       nom affiché de l'administrateur (défaut : Arnaud)
 //   ALLOWED_ORIGINS  adresses de l'appli autorisées, séparées par des virgules
 //   DATA_DIR         dossier des données (défaut : ./data)
 //   PORT             port d'écoute (défaut : 8090)
 
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
@@ -33,23 +34,85 @@ const FILES_DIR = join(DATA_DIR, 'files')
 const AUDIO_DIR = join(DATA_DIR, 'audio')
 const PREVIEW_DIR = join(DATA_DIR, 'previews') // extraits de voix, écrits par le générateur
 const VOICE_RE = /^[a-z]{2,20}$/
-const STATE_FILE = join(DATA_DIR, 'state.json')
 mkdirSync(FILES_DIR, { recursive: true })
 mkdirSync(AUDIO_DIR, { recursive: true })
 
 // ------------------------------------------------------------------ données
-// state.books[id] = { rev, rec }  (rev : numéro du changement, pour envoyer « ce qui a changé depuis »)
+// Plusieurs lecteurs (la famille), chacun avec sa clé :
+//   data/users.json                  personnes (nom, empreinte de la clé ; jamais la clé elle-même)
+//   data/users/<personne>/state.json bibliothèque personnelle : position, terminé, notes…
+//   data/catalog.json                livres du serveur : qui l'a ajouté, partagé ou non
+// La clé SYNC_SECRET du fichier .env est celle de l'administrateur (ADMIN_NAME).
+// Dans un état : books[id] = { rev, rec } (rev : numéro du changement, pour envoyer « ce qui a changé depuis »)
 
-/** @type {{ rev: number, books: Record<string, {rev:number, rec:any}>, annotations: Record<string, {rev:number, rec:any}> }} */
-let state = { rev: 0, books: {}, annotations: {} }
-if (existsSync(STATE_FILE)) state = JSON.parse(readFileSync(STATE_FILE, 'utf8'))
+const USERS_FILE = join(DATA_DIR, 'users.json')
+const USERS_DIR = join(DATA_DIR, 'users')
+const CATALOG_FILE = join(DATA_DIR, 'catalog.json')
+const ADMIN = { id: 'admin', name: process.env.ADMIN_NAME || 'Arnaud', admin: true }
+const USER_ID_RE = /^[a-z0-9]{1,24}$/
 
-/** Écriture atomique : un fichier temporaire puis un renommage, jamais de fichier à moitié écrit. */
-function saveState() {
-  const tmp = `${STATE_FILE}.tmp`
-  writeFileSync(tmp, JSON.stringify(state))
-  renameSync(tmp, STATE_FILE)
+const writeJsonAtomic = (path, data) => {
+  writeFileSync(`${path}.tmp`, JSON.stringify(data))
+  renameSync(`${path}.tmp`, path)
 }
+const sha256 = (s) => createHash('sha256').update(s).digest('hex')
+
+/** @type {{ users: {id:string, name:string, keyHash:string, createdAt:number, revoked?:boolean}[] }} */
+let users = { users: [] }
+if (existsSync(USERS_FILE)) users = JSON.parse(readFileSync(USERS_FILE, 'utf8'))
+const saveUsers = () => writeJsonAtomic(USERS_FILE, users)
+
+/** @type {{ rev: number, books: Record<string, {rev:number, id:string, title:string, author:string, format:string, size:number, addedAt:number, owner:string, shared:boolean, deleted?:boolean}> }} */
+let catalog = { rev: 0, books: {} }
+if (existsSync(CATALOG_FILE)) catalog = JSON.parse(readFileSync(CATALOG_FILE, 'utf8'))
+const saveCatalog = () => writeJsonAtomic(CATALOG_FILE, catalog)
+
+// Migration depuis la version à un seul lecteur : tout devient la bibliothèque de l'administrateur,
+// et ses livres sont partagés avec la famille (comportement par défaut).
+const LEGACY_STATE = join(DATA_DIR, 'state.json')
+mkdirSync(join(USERS_DIR, ADMIN.id), { recursive: true })
+if (existsSync(LEGACY_STATE) && !existsSync(join(USERS_DIR, ADMIN.id, 'state.json'))) {
+  const old = JSON.parse(readFileSync(LEGACY_STATE, 'utf8'))
+  writeJsonAtomic(join(USERS_DIR, ADMIN.id, 'state.json'), old)
+  for (const { rec } of Object.values(old.books ?? {}))
+    if (!rec.deleted && !catalog.books[rec.id]) {
+      catalog.rev += 1
+      catalog.books[rec.id] = { rev: catalog.rev, ...catalogInfo(rec), owner: ADMIN.id, shared: true }
+    }
+  saveCatalog()
+  renameSync(LEGACY_STATE, `${LEGACY_STATE}.avant-famille`)
+  console.log('Données existantes rattachées au compte administrateur.')
+}
+
+function catalogInfo(rec) {
+  const str = (x, n) => (typeof x === 'string' ? x.slice(0, n) : '')
+  return {
+    id: rec.id,
+    title: str(rec.title, 300) || 'Sans titre',
+    author: str(rec.author, 200),
+    format: /^[a-z0-9.]{1,10}$/.test(rec.format) ? rec.format : 'epub',
+    size: Number(rec.size) || 0,
+    addedAt: Number(rec.addedAt) || Date.now(),
+  }
+}
+
+/** États personnels, chargés à la demande. */
+const states = new Map()
+function stateOf(uid) {
+  let st = states.get(uid)
+  if (!st) {
+    const f = join(USERS_DIR, uid, 'state.json')
+    st = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : { rev: 0, books: {}, annotations: {} }
+    states.set(uid, st)
+  }
+  return st
+}
+function saveState(uid) {
+  mkdirSync(join(USERS_DIR, uid), { recursive: true })
+  writeJsonAtomic(join(USERS_DIR, uid, 'state.json'), stateOf(uid))
+}
+const allUserIds = () => [ADMIN.id, ...users.users.map((u) => u.id)]
+const userName = (uid) => (uid === ADMIN.id ? ADMIN.name : (users.users.find((u) => u.id === uid)?.name ?? 'Ancien membre'))
 
 const fileOf = (id) => join(FILES_DIR, id)
 const listFiles = () => readdirSync(FILES_DIR).filter((f) => ID_RE.test(f))
@@ -58,29 +121,71 @@ const validBook = (r) => r && typeof r === 'object' && typeof r.id === 'string' 
 const validAnn = (r) =>
   r && typeof r === 'object' && typeof r.id === 'string' && r.id.length <= 64 && typeof r.bookId === 'string' && typeof r.updatedAt === 'number'
 
-function apply(table, incoming, merge) {
-  const current = state[table][incoming.id]?.rec
+function apply(st, table, incoming, merge) {
+  const current = st[table][incoming.id]?.rec
   const merged = merge(current, incoming)
   if (current && sameRecord(current, merged)) return false
-  state.rev += 1
-  state[table][incoming.id] = { rev: state.rev, rec: merged }
+  st.rev += 1
+  st[table][incoming.id] = { rev: st.rev, rec: merged }
   return true
 }
 
-function changedSince(table, since) {
-  return Object.values(state[table])
+function changedSince(st, table, since) {
+  return Object.values(st[table])
     .filter((x) => x.rev > since)
     .map((x) => x.rec)
 }
 
+/** Le livre est dans la bibliothèque (non retiré) de cette personne. */
+const inLibrary = (uid, id) => {
+  const r = stateOf(uid).books[id]?.rec
+  return !!r && !r.deleted
+}
+/** Ce que cette personne peut voir du catalogue : les livres partagés et les siens. */
+const visible = (user, entry) => !!entry && !entry.deleted && (entry.shared || entry.owner === user.id)
+/** Accès au fichier et à l'audio d'un livre. */
+const canAccess = (user, id) => visible(user, catalog.books[id]) || inLibrary(user.id, id)
+
+function touchCatalog(entry) {
+  catalog.rev += 1
+  entry.rev = catalog.rev
+  catalog.books[entry.id] = entry
+}
+
+/** Efface un livre du serveur : fichier, audio, et retrait des bibliothèques de chacun. */
+function purgeBook(id) {
+  const now = Date.now()
+  for (const uid of allUserIds()) {
+    const st = stateOf(uid)
+    const r = st.books[id]?.rec
+    if (r && !r.deleted && apply(st, 'books', { ...r, deleted: true, updatedAt: Math.max(now, r.updatedAt + 1) }, mergeBook)) saveState(uid)
+  }
+  if (existsSync(fileOf(id))) rmSync(fileOf(id))
+  rmSync(join(AUDIO_DIR, id), { recursive: true, force: true })
+  const e = catalog.books[id]
+  if (e) touchCatalog({ ...e, deleted: true })
+  saveCatalog()
+}
+
+/** Catalogue tel que cette personne le voit, avec le nom de celui qui a ajouté chaque livre. */
+function catalogFor(user) {
+  return Object.values(catalog.books)
+    .filter((e) => visible(user, e))
+    .map(({ rev, ...e }) => ({ ...e, ownerName: userName(e.owner), mine: e.owner === user.id }))
+}
+
 // ------------------------------------------------------------------ HTTP
 
-function authorized(req) {
+const ADMIN_HASH = sha256(SECRET)
+/** Personne correspondant à la clé envoyée, ou null. */
+function authenticate(req) {
   const h = req.headers.authorization ?? ''
   const given = h.startsWith('Bearer ') ? h.slice(7) : ''
-  const a = createHash('sha256').update(given).digest()
-  const b = createHash('sha256').update(SECRET).digest()
-  return timingSafeEqual(a, b)
+  if (!given) return null
+  const hash = sha256(given)
+  if (timingSafeEqual(Buffer.from(hash), Buffer.from(ADMIN_HASH))) return ADMIN
+  const u = users.users.find((x) => !x.revoked && x.keyHash === hash)
+  return u ? { id: u.id, name: u.name, admin: false } : null
 }
 
 function cors(req, res) {
@@ -89,7 +194,7 @@ function cors(req, res) {
     res.setHeader('Access-Control-Allow-Origin', origin)
     res.setHeader('Vary', 'Origin')
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
-    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, OPTIONS')
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, DELETE, OPTIONS')
     res.setHeader('Access-Control-Max-Age', '86400')
   }
 }
@@ -122,32 +227,127 @@ function readJson(req) {
   })
 }
 
-async function handleSync(req, res) {
+async function handleSync(req, res, user) {
   const body = await readJson(req)
+  const st = stateOf(user.id)
   const since = Number(body.since) || 0
   let changed = false
+  let catalogChanged = false
   for (const b of Array.isArray(body.books) ? body.books : []) {
     if (!validBook(b)) continue
-    changed = apply('books', b, mergeBook) || changed
-    // livre supprimé : on libère la place du fichier
-    if (state.books[b.id]?.rec.deleted) {
+    // Un livre privé d'un autre ne figure pas dans le catalogue de cette personne : si elle envoie
+    // quand même sa fiche, c'est qu'elle a importé le même fichier de son côté (l'identifiant est
+    // l'empreinte du fichier). Il entre alors dans sa bibliothèque, sans rien changer au partage.
+    const entry = catalog.books[b.id]
+    changed = apply(st, 'books', b, mergeBook) || changed
+    const rec = st.books[b.id].rec
+    if (!rec.deleted && (!entry || entry.deleted)) {
+      // nouveau livre sur le serveur : partagé avec la famille sauf demande contraire à l'import
+      touchCatalog({ ...catalogInfo(rec), owner: user.id, shared: rec.shared !== false })
+      catalogChanged = true
+    } else if (rec.deleted && entry && !entry.deleted && !entry.shared && !allUserIds().some((u) => inLibrary(u, b.id))) {
+      // livre privé retiré par la seule personne qui l'avait : on libère la place
       if (existsSync(fileOf(b.id))) rmSync(fileOf(b.id))
       rmSync(join(AUDIO_DIR, b.id), { recursive: true, force: true })
+      touchCatalog({ ...entry, deleted: true })
+      catalogChanged = true
     }
   }
   for (const a of Array.isArray(body.annotations) ? body.annotations : []) {
     if (!validAnn(a)) continue
-    changed = apply('annotations', a, mergeAnnotation) || changed
+    changed = apply(st, 'annotations', a, mergeAnnotation) || changed
   }
-  if (changed) saveState()
+  if (changed) saveState(user.id)
+  if (catalogChanged) saveCatalog()
   // Si l'appareil a un numéro plus récent que le serveur (données serveur restaurées), on renvoie tout
-  const from = since > state.rev ? 0 : since
+  const from = since > st.rev ? 0 : since
+  const catalogRev = Number(body.catalogRev) || 0
   send(res, 200, {
-    rev: state.rev,
-    books: changedSince('books', from),
-    annotations: changedSince('annotations', from),
-    files: listFiles(),
+    rev: st.rev,
+    books: changedSince(st, 'books', from),
+    annotations: changedSince(st, 'annotations', from),
+    files: listFiles().filter((id) => canAccess(user, id)),
+    me: { id: user.id, name: user.name, admin: user.admin },
+    catalogRev: catalog.rev,
+    // catalogue complet seulement s'il a changé (quelques Ko même pour une grande bibliothèque)
+    catalog: catalogRev === catalog.rev ? undefined : catalogFor(user),
   })
+}
+
+async function handleCatalogChange(req, res, user, id) {
+  const entry = catalog.books[id]
+  if (!entry || entry.deleted) return send(res, 404, 'Livre inconnu')
+  const isOwner = entry.owner === user.id
+  if (req.method === 'POST') {
+    if (!isOwner && !user.admin) return send(res, 403, "Seule la personne qui a ajouté ce livre peut changer son partage")
+    const body = await readJson(req)
+    touchCatalog({ ...entry, shared: !!body.shared })
+    saveCatalog()
+    return send(res, 200, { ok: true, catalogRev: catalog.rev })
+  }
+  // DELETE : effacer du serveur, pour tout le monde
+  const readers = allUserIds().filter((u) => u !== user.id && inLibrary(u, id))
+  if (!user.admin && !(isOwner && readers.length === 0))
+    return send(res, 403, readers.length ? "D'autres personnes lisent ce livre : seul l'administrateur peut l'effacer" : 'Action réservée à la personne qui a ajouté ce livre')
+  purgeBook(id)
+  send(res, 200, { ok: true, catalogRev: catalog.rev })
+}
+
+// ------------------------------------------------------------------ personnes (administrateur)
+
+const newKey = () => randomBytes(24).toString('base64url')
+
+function slug(name) {
+  const base =
+    name
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
+      .slice(0, 16) || 'lecteur'
+  let id = base
+  for (let i = 2; id === ADMIN.id || users.users.some((u) => u.id === id); i++) id = `${base}${i}`
+  return id
+}
+
+async function handleUsers(req, res, user, path) {
+  if (!user.admin) return send(res, 403, "Réservé à l'administrateur")
+  const list = () =>
+    users.users.map((u) => ({
+      id: u.id,
+      name: u.name,
+      createdAt: u.createdAt,
+      revoked: !!u.revoked,
+      books: Object.values(stateOf(u.id).books).filter((x) => !x.rec.deleted).length,
+    }))
+  if (path === '/api/users' && req.method === 'GET') return send(res, 200, { users: list() })
+  if (path === '/api/users' && req.method === 'POST') {
+    const body = await readJson(req)
+    const name = String(body.name ?? '').trim().slice(0, 40)
+    if (!name) return send(res, 400, 'Nom manquant')
+    const key = newKey()
+    users.users.push({ id: slug(name), name, keyHash: sha256(key), createdAt: Date.now() })
+    saveUsers()
+    return send(res, 201, { user: list().at(-1), key })
+  }
+  const m = path.match(/^\/api\/users\/([a-z0-9]{1,24})(\/key)?$/)
+  const u = m && users.users.find((x) => x.id === m[1])
+  if (!u) return send(res, 404, 'Personne inconnue')
+  if (m[2] && req.method === 'POST') {
+    // nouveau lien (téléphone changé ou perdu) : l'ancien ne fonctionne plus
+    const key = newKey()
+    u.keyHash = sha256(key)
+    u.revoked = false
+    saveUsers()
+    return send(res, 200, { user: list().find((x) => x.id === u.id), key })
+  }
+  if (!m[2] && req.method === 'DELETE') {
+    // accès coupé ; sa bibliothèque est gardée au cas où on lui redonne un lien
+    u.revoked = true
+    saveUsers()
+    return send(res, 200, { ok: true })
+  }
+  send(res, 405, 'Méthode non prise en charge')
 }
 
 function handleGetFile(req, res, id) {
@@ -300,19 +500,32 @@ const server = createServer(async (req, res) => {
     }
     const url = new URL(req.url ?? '/', 'http://localhost')
     if (url.pathname === '/api/health') return send(res, 200, { ok: true })
-    if (!authorized(req)) return send(res, 401, 'Clé secrète incorrecte')
+    const user = authenticate(req)
+    if (!user) return send(res, 401, 'Clé secrète incorrecte')
+    const path = url.pathname
 
-    if (url.pathname === '/api/sync' && req.method === 'POST') return await handleSync(req, res)
-    if (url.pathname === '/api/previews' && req.method === 'GET') return send(res, 200, previewList())
-    const pv = url.pathname.match(/^\/api\/previews\/([a-z]{2,20})\.m4a$/)
+    if (path === '/api/sync' && req.method === 'POST') return await handleSync(req, res, user)
+    if (path === '/api/me' && req.method === 'GET') return send(res, 200, { id: user.id, name: user.name, admin: user.admin })
+    if (path.startsWith('/api/users')) return await handleUsers(req, res, user, path)
+    const c = path.match(/^\/api\/catalog\/([0-9a-f]{16})$/)
+    if (c && (req.method === 'POST' || req.method === 'DELETE')) return await handleCatalogChange(req, res, user, c[1])
+    if (path === '/api/previews' && req.method === 'GET') return send(res, 200, previewList())
+    const pv = path.match(/^\/api\/previews\/([a-z]{2,20})\.m4a$/)
     if (pv && (req.method === 'GET' || req.method === 'HEAD')) return handlePreviewFile(req, res, pv[1])
-    let a = url.pathname.match(/^\/api\/audio\/([0-9a-f]{16})$/)
+
+    // livre et audio : seulement s'il est partagé, à soi, ou dans sa bibliothèque
+    const bookId = path.match(/^\/api\/(?:audio|files)\/([0-9a-f]{16})/)?.[1]
+    if (bookId && !canAccess(user, bookId)) {
+      // envoi du fichier d'un livre tout juste ajouté : la fiche est arrivée juste avant
+      if (!(req.method === 'PUT' && inLibrary(user.id, bookId))) return send(res, 403, 'Livre non partagé')
+    }
+    let a = path.match(/^\/api\/audio\/([0-9a-f]{16})$/)
     if (a && req.method === 'GET') return send(res, 200, audioStatus(a[1]))
-    a = url.pathname.match(/^\/api\/audio\/([0-9a-f]{16})\/([a-z]{2,20})(\/priority)?$/)
+    a = path.match(/^\/api\/audio\/([0-9a-f]{16})\/([a-z]{2,20})(\/priority)?$/)
     if (a && req.method === 'POST') return a[3] ? await handleAudioPriority(req, res, a[1], a[2]) : await handleAudioRequest(req, res, a[1], a[2])
-    a = url.pathname.match(/^\/api\/audio\/([0-9a-f]{16})\/([a-z]{2,20})\/(\d{3}\.(?:m4a|json))$/)
+    a = path.match(/^\/api\/audio\/([0-9a-f]{16})\/([a-z]{2,20})\/(\d{3}\.(?:m4a|json))$/)
     if (a && (req.method === 'GET' || req.method === 'HEAD')) return handleAudioFile(req, res, a[1], a[2], a[3])
-    const m = url.pathname.match(/^\/api\/files\/([0-9a-f]{16})$/)
+    const m = path.match(/^\/api\/files\/([0-9a-f]{16})$/)
     if (m) {
       if (req.method === 'GET' || req.method === 'HEAD') return handleGetFile(req, res, m[1])
       if (req.method === 'PUT') return handlePutFile(req, res, m[1])
@@ -325,5 +538,5 @@ const server = createServer(async (req, res) => {
 })
 
 server.listen(PORT, () => {
-  console.log(`Serveur Lirr sur le port ${PORT} (révision ${state.rev}, ${listFiles().length} livres stockés)`)
+  console.log(`Serveur Lirr sur le port ${PORT} (${users.users.filter((u) => !u.revoked).length + 1} lecteurs, ${listFiles().length} livres stockés)`)
 })

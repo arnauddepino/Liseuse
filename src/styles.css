@@ -255,3 +255,20 @@ input, select, textarea { font: inherit; color: inherit; }
 .seg.col button { text-align: left; padding: 10px 12px; }
 .offline-box { margin: 10px 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--book-fg) 5%, transparent); display: flex; flex-direction: column; gap: 8px; }
 .row-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Bibliothèque familiale */
+.lib-tabs { display: flex; gap: 6px; margin: 4px 0 16px; }
+.lib-tabs button { padding: 8px 16px; border-radius: 999px; background: color-mix(in srgb, var(--book-fg, #333) 8%, transparent); }
+.lib-tabs button.on { background: var(--accent, #8B5A2B); color: #fff; }
+.book-owner { font-size: 11.5px; opacity: 0.55; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.check-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; font-weight: 600; cursor: pointer; }
+.check-row input { width: 20px; height: 20px; accent-color: var(--accent, #8B5A2B); }
+.family-admin { border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent); margin-top: 14px; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.family-admin h4 { margin: 0; }
+.person { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; }
+.person .who { flex: 1; min-width: 8em; }
+.person .who small { display: block; opacity: 0.6; }
+.person button { padding: 6px 12px; font-size: 13px; }
+.person.revoked .who { opacity: 0.5; }
+.add-person { display: flex; gap: 8px; }
+.add-person input { flex: 1; min-width: 0; }

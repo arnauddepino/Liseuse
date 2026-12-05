@@ -2,7 +2,7 @@
 
 import { Books, KV, db, type AudioUnitTiming } from '../db'
 import { loadSettings } from '../reader/settings'
-import { getConfig, type SyncConfig } from '../sync'
+import { getConfig, syncNow, type SyncConfig } from '../sync'
 import type { SectionUnits } from './extract'
 
 /** Voix proposées (classées selon tes écoutes). */
@@ -35,10 +35,18 @@ export type AudioStatus = Record<string, VoiceStatus>
 // ------------------------------------------------------------------ serveur
 
 async function call(cfg: SyncConfig, path: string, init: RequestInit = {}) {
-  const r = await fetch(`${cfg.url}${path}`, {
-    ...init,
-    headers: { Authorization: `Bearer ${cfg.secret}`, ...(init.headers ?? {}) },
-  })
+  const go = () =>
+    fetch(`${cfg.url}${path}`, {
+      ...init,
+      headers: { Authorization: `Bearer ${cfg.secret}`, ...(init.headers ?? {}) },
+    })
+  let r = await go()
+  // Livre importé à l'instant : le serveur ne le connaît qu'après la synchronisation (qui part
+  // quelques secondes après l'import). On synchronise tout de suite, puis on réessaie.
+  if (r.status === 403 && /^\/api\/audio\//.test(path)) {
+    await syncNow()
+    r = await go()
+  }
   if (r.status === 401) throw new Error('Clé secrète incorrecte')
   if (!r.ok) throw new Error(`Erreur du serveur (${r.status})`)
   return r

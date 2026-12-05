@@ -27,8 +27,11 @@ async function coverOf(file: File): Promise<Blob | null> {
 
 const SUPPORTED = /\.(epub|mobi|azw3?|fb2|fbz|fb2\.zip|cbz|kf8)$/i
 
-/** Ajoute un fichier à la bibliothèque. Renvoie l'identifiant du livre. */
-export async function importBook(file: File): Promise<string> {
+/**
+ * Ajoute un fichier à la bibliothèque. Renvoie l'identifiant du livre.
+ * `shared` : visible par la famille sur le serveur (oui par défaut ; sans effet si le livre y est déjà).
+ */
+export async function importBook(file: File, shared = true): Promise<string> {
   if (!SUPPORTED.test(file.name) && file.type !== 'application/epub+zip') {
     throw new Error(`Format non pris en charge : ${file.name}`)
   }
@@ -61,6 +64,7 @@ export async function importBook(file: File): Promise<string> {
     updatedAt: now,
     lastReadAt: 0,
     progress: 0,
+    shared,
   }
   let cover: Blob | null = null
   try {

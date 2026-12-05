@@ -14,7 +14,8 @@ export interface BookRecord {
   cfi?: string // position de lecture
   positionAt?: number // date de la dernière position (pour départager entre appareils)
   finished?: boolean
-  deleted?: boolean
+  deleted?: boolean // retiré de ma bibliothèque
+  shared?: boolean // choix fait à l'import : livre visible par la famille sur le serveur
 }
 
 export type AnnotationKind = 'highlight' | 'bookmark'

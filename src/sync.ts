@@ -39,6 +39,69 @@ export function onStatus(fn: (s: SyncStatus) => void) {
   return () => listeners.delete(fn)
 }
 
+// ------------------------------------------------------------------ famille
+
+/** Livre du serveur, tel que cette personne le voit (onglet Famille). */
+export interface CatalogEntry {
+  id: string
+  title: string
+  author: string
+  format: string
+  size: number
+  addedAt: number
+  owner: string
+  ownerName: string
+  shared: boolean
+  mine: boolean
+}
+export interface Me {
+  id: string
+  name: string
+  admin: boolean
+}
+export interface UserInfo {
+  id: string
+  name: string
+  createdAt: number
+  revoked: boolean
+  books: number
+}
+
+export const getCatalog = () => KV.get<{ rev: number; books: CatalogEntry[] }>('catalog', { rev: 0, books: [] })
+export const getMe = () => KV.get<Me | null>('me', null)
+
+async function apiNow(path: string, init: RequestInit = {}) {
+  const cfg = await getConfig()
+  if (!cfg) throw new Error("La synchronisation n'est pas activée")
+  return api(cfg, path, init)
+}
+const jsonInit = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+/** Partager un livre avec la famille, ou le rendre privé (personne qui l'a ajouté, ou administrateur). */
+export async function setShared(id: string, shared: boolean) {
+  await apiNow(`/api/catalog/${id}`, jsonInit('POST', { shared }))
+  await syncNow()
+}
+/** Effacer un livre du serveur pour tout le monde (fichier, audio, et bibliothèque de chacun). */
+export async function deleteForAll(id: string) {
+  await apiNow(`/api/catalog/${id}`, { method: 'DELETE' })
+  await syncNow()
+}
+
+// Gestion des accès (administrateur)
+export const listUsers = async () => ((await (await apiNow('/api/users')).json()) as { users: UserInfo[] }).users
+export const createUser = async (name: string) =>
+  (await (await apiNow('/api/users', jsonInit('POST', { name }))).json()) as { user: UserInfo; key: string }
+export const renewUserKey = async (id: string) =>
+  (await (await apiNow(`/api/users/${id}/key`, jsonInit('POST', {}))).json()) as { user: UserInfo; key: string }
+export const revokeUser = async (id: string) => {
+  await apiNow(`/api/users/${id}`, { method: 'DELETE' })
+}
+
 // ------------------------------------------------------------------ configuration
 
 export const getConfig = () => KV.get<SyncConfig | null>('syncConfig', null)
@@ -48,6 +111,9 @@ export async function setConfig(cfg: SyncConfig | null) {
   await KV.set('syncConfig', cfg)
   // Nouveau serveur ou nouvelle clé : on repart de zéro pour tout renvoyer et tout recevoir
   await KV.set('syncCursor', { lastRev: 0, lastPush: 0 } satisfies SyncCursor)
+  await KV.set('catalog', { rev: 0, books: [] })
+  await KV.set('me', null)
+  window.dispatchEvent(new Event('liseuse:catalog'))
   setStatus({ configured: !!cfg, error: null, lastSyncAt: 0 })
   if (cfg) return syncNow()
 }
@@ -76,7 +142,9 @@ async function api(cfg: SyncConfig, path: string, init: RequestInit = {}) {
     ...init,
     headers: { Authorization: `Bearer ${cfg.secret}`, ...(init.headers ?? {}) },
   })
-  if (r.status === 401) throw new Error('Clé secrète incorrecte')
+  if (r.status === 401) throw new Error('Clé secrète incorrecte (accès retiré ?)')
+  // refus expliqué par le serveur (droits sur un livre, personne inconnue…)
+  if (r.status === 403 || r.status === 404) throw new Error((await r.text().catch(() => '')) || `Erreur du serveur (${r.status})`)
   if (!r.ok) throw new Error(`Erreur du serveur (${r.status})`)
   return r
 }
@@ -136,6 +204,7 @@ async function syncOnce() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         since: cursor.lastRev,
+        catalogRev: (await getCatalog()).rev,
         books: localBooks.filter((b) => b.updatedAt > cursor.lastPush || (b.positionAt ?? 0) > cursor.lastPush),
         annotations: localAnns.filter((a) => a.updatedAt > cursor.lastPush),
       }),
@@ -145,6 +214,14 @@ async function syncOnce() {
       books: BookRecord[]
       annotations: AnnotationRecord[]
       files: string[]
+      me?: Me
+      catalogRev?: number
+      catalog?: CatalogEntry[]
+    }
+    if (data.me) await KV.set('me', data.me)
+    if (data.catalog) {
+      await KV.set('catalog', { rev: data.catalogRev ?? 0, books: data.catalog })
+      window.dispatchEvent(new Event('liseuse:catalog'))
     }
 
     // 2. Fusion de ce qui vient du serveur

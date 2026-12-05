@@ -10,7 +10,7 @@ import { startAudioMaintenance } from './audio/offline'
 loadSettings().then(applyThemeVars)
 
 // Ouverture par un lien « Connecter un autre appareil » : on enregistre la configuration
-const connecting = /^#\/connexion\?/.test(location.hash)
+let connecting = /^#\/connexion\?/.test(location.hash)
 consumeConnectLink().finally(() => startAutoSync())
 startAudioMaintenance()
 
@@ -41,7 +41,10 @@ function App() {
         }}
       />
     )
-  return <Library justConnected={connecting} onOpen={(id) => (location.hash = `#/livre/${id}`)} />
+  // fenêtre « Appareil connecté » montrée une seule fois, pas à chaque retour à la bibliothèque
+  const justConnected = connecting
+  connecting = false
+  return <Library justConnected={justConnected} onOpen={(id) => (location.hash = `#/livre/${id}`)} />
 }
 
 render(<App />, document.getElementById('app')!)

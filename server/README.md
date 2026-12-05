@@ -10,11 +10,17 @@ Deux conteneurs :
 Au démarrage, le générateur prépare aussi un extrait de deux phrases par voix (`data/previews/`),
 que l'appli fait écouter avant de choisir la voix d'un livre.
 
-Données : `data/state.json` (écrit de façon atomique), `data/files/` (un fichier par livre),
-`data/audio/<livre>/<voix>/` (audio). Modèle de voix : `models/`.
+Données (écrites de façon atomique) :
+- `data/users.json` : membres de la famille (nom et empreinte de leur clé, jamais la clé elle-même) ;
+- `data/users/<personne>/state.json` : bibliothèque personnelle (position, terminé, notes, signets) ;
+- `data/catalog.json` : livres du serveur, avec la personne qui les a ajoutés et leur partage ;
+- `data/files/` (un fichier par livre), `data/audio/<livre>/<voix>/` (audio, commun à tous).
+Modèle de voix : `models/`.
 
-Accès : clé secrète (`SYNC_SECRET`), à saisir une fois dans l'appli sur chaque appareil.
-Le serveur n'écoute que sur `127.0.0.1:8090` : l'accès extérieur passe par Cloudflare Tunnel.
+Accès : la clé `SYNC_SECRET` est celle de l'administrateur (nom affiché : `ADMIN_NAME`, Arnaud par
+défaut). Depuis l'appli (Synchro > Famille), l'administrateur crée un lien de connexion par personne,
+le renouvelle ou coupe l'accès. Les données d'une version antérieure deviennent automatiquement celles
+de l'administrateur, et ses livres sont partagés avec la famille (`state.json.avant-famille` est gardé).
 
 ## Installation
 
