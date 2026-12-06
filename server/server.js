@@ -57,9 +57,20 @@ const writeJsonAtomic = (path, data) => {
 }
 const sha256 = (s) => createHash('sha256').update(s).digest('hex')
 
-/** @type {{ users: {id:string, name:string, keyHash:string, createdAt:number, revoked?:boolean}[] }} */
+/**
+ * keys : empreintes des clés de la personne, une par appareil connecté par code (un lien ou un QR
+ * code donne la clé principale, la première). adminKeys : appareils de l'administrateur connectés par code.
+ * @type {{ users: {id:string, name:string, keys:string[], createdAt:number, revoked?:boolean}[], adminKeys?: string[] }}
+ */
 let users = { users: [] }
 if (existsSync(USERS_FILE)) users = JSON.parse(readFileSync(USERS_FILE, 'utf8'))
+for (const u of users.users)
+  if (!u.keys) {
+    // ancien format : une seule clé
+    u.keys = u.keyHash ? [u.keyHash] : []
+    delete u.keyHash
+  }
+users.adminKeys ??= []
 const saveUsers = () => writeJsonAtomic(USERS_FILE, users)
 
 /** @type {{ rev: number, books: Record<string, {rev:number, id:string, title:string, author:string, format:string, size:number, addedAt:number, owner:string, shared:boolean, deleted?:boolean}> }} */
@@ -183,8 +194,8 @@ function authenticate(req) {
   const given = h.startsWith('Bearer ') ? h.slice(7) : ''
   if (!given) return null
   const hash = sha256(given)
-  if (timingSafeEqual(Buffer.from(hash), Buffer.from(ADMIN_HASH))) return ADMIN
-  const u = users.users.find((x) => !x.revoked && x.keyHash === hash)
+  if (timingSafeEqual(Buffer.from(hash), Buffer.from(ADMIN_HASH)) || users.adminKeys.includes(hash)) return ADMIN
+  const u = users.users.find((x) => !x.revoked && x.keys.includes(hash))
   return u ? { id: u.id, name: u.name, admin: false } : null
 }
 
@@ -310,6 +321,61 @@ function slug(name) {
   return id
 }
 
+// ------------------------------------------------------------------ codes de connexion
+// Un code court (ex. K7MP-Q2XR) à taper dans l'appli : utile quand un lien ne peut pas être ouvert
+// dans l'appli installée (iPhone et iPad : l'appli de l'écran d'accueil ne partage rien avec Safari).
+// Valable 30 minutes, une seule fois ; il donne à l'appareil sa propre clé.
+
+const CODE_TTL = 30 * 60 * 1000
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' // sans 0/O, 1/I/L
+/** code (sans tiret) -> { uid, expires } ; en mémoire : un redémarrage les annule, ce qui est sans gravité */
+const codes = new Map()
+
+function newCode(uid) {
+  const bytes = randomBytes(8)
+  const raw = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('')
+  const expiresAt = Date.now() + CODE_TTL
+  codes.set(raw, { uid, expires: expiresAt })
+  return { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, codeExpiresAt: expiresAt }
+}
+function dropCodes(uid) {
+  for (const [c, v] of codes) if (v.uid === uid) codes.delete(c)
+}
+
+// Essais ratés limités, pour tout le serveur : 20 par tranche de 10 minutes
+let failures = { since: Date.now(), count: 0 }
+
+async function handleRedeem(req, res) {
+  if (Date.now() - failures.since > 10 * 60 * 1000) failures = { since: Date.now(), count: 0 }
+  if (failures.count >= 20) return send(res, 429, 'Trop d’essais : réessaie dans quelques minutes')
+  const body = await readJson(req)
+  const raw = String(body.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+  for (const [c, v] of codes) if (v.expires < Date.now()) codes.delete(c)
+  const found = codes.get(raw)
+  if (!found) {
+    failures.count += 1
+    return send(res, 404, 'Code inconnu ou expiré : demande un nouveau code')
+  }
+  codes.delete(raw)
+  const key = newKey()
+  if (found.uid === ADMIN.id) users.adminKeys.push(sha256(key))
+  else {
+    const u = users.users.find((x) => x.id === found.uid)
+    if (!u || u.revoked) return send(res, 404, 'Accès coupé : demande un nouveau code')
+    u.keys.push(sha256(key))
+  }
+  saveUsers()
+  send(res, 200, { key, name: userName(found.uid) })
+}
+
+/** Code pour connecter un autre appareil : le sien, ou celui d'une personne (administrateur). */
+async function handleNewCode(req, res, user) {
+  const body = await readJson(req)
+  const uid = body.user && user.admin ? String(body.user) : user.id
+  if (uid !== ADMIN.id && !users.users.some((u) => u.id === uid && !u.revoked)) return send(res, 404, 'Personne inconnue')
+  send(res, 200, newCode(uid))
+}
+
 async function handleUsers(req, res, user, path) {
   if (!user.admin) return send(res, 403, "Réservé à l'administrateur")
   const list = () =>
@@ -326,9 +392,10 @@ async function handleUsers(req, res, user, path) {
     const name = String(body.name ?? '').trim().slice(0, 40)
     if (!name) return send(res, 400, 'Nom manquant')
     const key = newKey()
-    users.users.push({ id: slug(name), name, keyHash: sha256(key), createdAt: Date.now() })
+    const id = slug(name)
+    users.users.push({ id, name, keys: [sha256(key)], createdAt: Date.now() })
     saveUsers()
-    return send(res, 201, { user: list().at(-1), key })
+    return send(res, 201, { user: list().at(-1), key, ...newCode(id) })
   }
   const m = path.match(/^\/api\/users\/([a-z0-9]{1,24})(\/key)?$/)
   const u = m && users.users.find((x) => x.id === m[1])
@@ -336,14 +403,17 @@ async function handleUsers(req, res, user, path) {
   if (m[2] && req.method === 'POST') {
     // nouveau lien (téléphone changé ou perdu) : l'ancien ne fonctionne plus
     const key = newKey()
-    u.keyHash = sha256(key)
+    u.keys = [sha256(key)] // tous ses appareils sont déconnectés
     u.revoked = false
+    dropCodes(u.id)
     saveUsers()
-    return send(res, 200, { user: list().find((x) => x.id === u.id), key })
+    return send(res, 200, { user: list().find((x) => x.id === u.id), key, ...newCode(u.id) })
   }
   if (!m[2] && req.method === 'DELETE') {
-    // accès coupé ; sa bibliothèque est gardée au cas où on lui redonne un lien
+    // accès coupé sur tous ses appareils ; sa bibliothèque est gardée au cas où on lui redonne un lien
     u.revoked = true
+    u.keys = []
+    dropCodes(u.id)
     saveUsers()
     return send(res, 200, { ok: true })
   }
@@ -500,6 +570,7 @@ const server = createServer(async (req, res) => {
     }
     const url = new URL(req.url ?? '/', 'http://localhost')
     if (url.pathname === '/api/health') return send(res, 200, { ok: true })
+    if (url.pathname === '/api/redeem' && req.method === 'POST') return await handleRedeem(req, res)
     const user = authenticate(req)
     if (!user) return send(res, 401, 'Clé secrète incorrecte')
     const path = url.pathname
@@ -507,6 +578,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/sync' && req.method === 'POST') return await handleSync(req, res, user)
     if (path === '/api/me' && req.method === 'GET') return send(res, 200, { id: user.id, name: user.name, admin: user.admin })
     if (path.startsWith('/api/users')) return await handleUsers(req, res, user, path)
+    if (path === '/api/codes' && req.method === 'POST') return await handleNewCode(req, res, user)
     const c = path.match(/^\/api\/catalog\/([0-9a-f]{16})$/)
     if (c && (req.method === 'POST' || req.method === 'DELETE')) return await handleCatalogChange(req, res, user, c[1])
     if (path === '/api/previews' && req.method === 'GET') return send(res, 200, previewList())

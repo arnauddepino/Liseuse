@@ -272,3 +272,8 @@ input, select, textarea { font: inherit; color: inherit; }
 .person.revoked .who { opacity: 0.5; }
 .add-person { display: flex; gap: 8px; }
 .add-person input { flex: 1; min-width: 0; }
+.code-box { text-align: center; padding: 10px; border-radius: 12px; background: color-mix(in srgb, currentColor 6%, transparent); }
+.code-box .code { font: 700 30px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; user-select: all; }
+.code-entry { display: flex; flex-direction: column; gap: 8px; }
+.code-entry input { font: 600 22px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; text-align: center; }
+.link-button { background: none; padding: 4px 0; text-decoration: underline; opacity: 0.7; font-size: 13px; align-self: flex-start; }

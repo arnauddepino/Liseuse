@@ -94,8 +94,12 @@ def ensure_model():
                 while chunk := r.read(1 << 20):
                     out.write(chunk)
         except Exception as e:
-            log(f"Téléchargement impossible ({e}). Vérifie le jeton et l'accès au modèle {MODEL_REPO}.")
-            sys.exit(1)
+            # Pas d'arrêt : Docker relancerait aussitôt et on interrogerait Hugging Face en boucle.
+            # On attend 10 minutes (le temps de corriger le jeton), puis on réessaie.
+            hint = " Jeton refusé : vérifie HF_TOKEN dans server/.env, puis docker compose up -d --force-recreate audio." if "401" in str(e) else ""
+            log(f"Téléchargement impossible ({e}).{hint} Nouvel essai dans 10 minutes.")
+            time.sleep(600)
+            return ensure_model()
         os.replace(f"{dest}.part", dest)
     log("Modèle téléchargé : tu peux retirer HF_TOKEN de server/.env.")
 

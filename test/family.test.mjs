@@ -143,3 +143,36 @@ test('accès coupé puis nouveau lien', async () => {
   assert.equal((await call(paul, '/api/me', undefined, 'GET')).status, 401, 'l’ancien lien ne marche plus')
   assert.ok((await sync(key)).books.length > 0, 'sa bibliothèque est conservée')
 })
+
+test('code de connexion : un appareil de plus, une seule fois, sans déconnecter les autres', async () => {
+  const created = await (await call(ADMIN, '/api/users', { name: 'Léa' })).json()
+  assert.match(created.code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/)
+  const redeem = (code) => fetch(`${URL_}/api/redeem`, { method: 'POST', body: JSON.stringify({ code }) })
+  // tapé en minuscules et sans tiret : accepté
+  const r = await redeem(created.code.toLowerCase().replace('-', ''))
+  assert.equal(r.status, 200)
+  const { key, name } = await r.json()
+  assert.equal(name, 'Léa')
+  assert.equal((await call(key, '/api/me', undefined, 'GET').then((x) => x.json())).id, 'lea')
+  assert.equal((await call(created.key, '/api/me', undefined, 'GET')).status, 200, 'le lien reste valable')
+  assert.equal((await redeem(created.code)).status, 404, 'une seule fois')
+  // Léa connecte un autre appareil elle-même
+  const { code } = await (await call(key, '/api/codes', {})).json()
+  const k2 = (await (await redeem(code)).json()).key
+  assert.equal((await call(k2, '/api/me', undefined, 'GET').then((x) => x.json())).name, 'Léa')
+  // accès coupé : tous ses appareils
+  await call(ADMIN, '/api/users/lea', undefined, 'DELETE')
+  for (const k of [key, k2, created.key]) assert.equal((await call(k, '/api/me', undefined, 'GET')).status, 401)
+})
+
+test("code pour un appareil de l'administrateur", async () => {
+  const { code } = await (await call(ADMIN, '/api/codes', {})).json()
+  const { key } = await (await fetch(`${URL_}/api/redeem`, { method: 'POST', body: JSON.stringify({ code }) })).json()
+  assert.equal((await call(key, '/api/me', undefined, 'GET').then((x) => x.json())).admin, true)
+})
+
+test('essais au hasard bloqués', async () => {
+  let last
+  for (let i = 0; i < 25; i++) last = (await fetch(`${URL_}/api/redeem`, { method: 'POST', body: JSON.stringify({ code: `ZZZZ${i}` }) })).status
+  assert.equal(last, 429)
+})

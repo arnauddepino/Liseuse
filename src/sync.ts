@@ -92,12 +92,30 @@ export async function deleteForAll(id: string) {
   await syncNow()
 }
 
+/** Connexion par code court : l'appareil reçoit sa propre clé. Renvoie le nom de la personne. */
+export async function redeemCode(url: string, code: string): Promise<string> {
+  const base = url.trim().replace(/\/+$/, '')
+  let r: Response
+  try {
+    r = await fetch(`${base}/api/redeem`, { method: 'POST', body: JSON.stringify({ code }) })
+  } catch {
+    throw new Error('Serveur injoignable : vérifie ta connexion internet.')
+  }
+  if (!r.ok) throw new Error((await r.text().catch(() => '')) || `Erreur du serveur (${r.status})`)
+  const { key, name } = (await r.json()) as { key: string; name: string }
+  await setConfig({ url: base, secret: key })
+  return name
+}
+/** Code pour connecter un autre appareil (le sien ; l'administrateur peut en créer pour une personne). */
+export const newCode = async (user?: string) =>
+  (await (await apiNow('/api/codes', jsonInit('POST', user ? { user } : {}))).json()) as { code: string; codeExpiresAt: number }
+
 // Gestion des accès (administrateur)
 export const listUsers = async () => ((await (await apiNow('/api/users')).json()) as { users: UserInfo[] }).users
-export const createUser = async (name: string) =>
-  (await (await apiNow('/api/users', jsonInit('POST', { name }))).json()) as { user: UserInfo; key: string }
+type Invite = { user: UserInfo; key: string; code: string; codeExpiresAt: number }
+export const createUser = async (name: string) => (await (await apiNow('/api/users', jsonInit('POST', { name }))).json()) as Invite
 export const renewUserKey = async (id: string) =>
-  (await (await apiNow(`/api/users/${id}/key`, jsonInit('POST', {}))).json()) as { user: UserInfo; key: string }
+  (await (await apiNow(`/api/users/${id}/key`, jsonInit('POST', {}))).json()) as Invite
 export const revokeUser = async (id: string) => {
   await apiNow(`/api/users/${id}`, { method: 'DELETE' })
 }
