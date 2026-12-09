@@ -167,7 +167,7 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
     for (const [i, f] of list.entries()) {
       setBusy(`Import ${i + 1}/${list.length} : ${f.name}`)
       try {
-        lastId = await importBook(f, shared)
+        lastId = await importBook(f, shared, (step) => setBusy(`Import ${i + 1}/${list.length} : ${step}`))
       } catch (e) {
         errors.push(`${f.name} : ${(e as Error).message}`)
       }
@@ -232,7 +232,7 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
             ref={input}
             type="file"
             multiple
-            accept=".epub,.mobi,.azw,.azw3,.fb2,.fbz,.cbz,application/epub+zip"
+            accept=".epub,.mobi,.azw,.azw3,.fb2,.fbz,.cbz,.pdf,application/epub+zip,application/pdf"
             hidden
             onChange={(e) => {
               const f = (e.target as HTMLInputElement).files
@@ -298,7 +298,7 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
       {inFamily ? null : books.length === 0 ? (
         <div class="empty">
           <p>Ta bibliothèque est vide.</p>
-          <p>Importe un livre EPUB (ou MOBI, AZW3, FB2, CBZ), ou glisse-le ici.</p>
+          <p>Importe un livre EPUB (ou PDF, MOBI, AZW3, FB2, CBZ), ou glisse-le ici.</p>
           {showTabs && family.length > 0 && (
             <p>
               <button class="btn-primary" onClick={() => setTab('family')}>
