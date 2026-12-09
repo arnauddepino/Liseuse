@@ -614,7 +614,11 @@ export class Paginator extends HTMLElement {
                     this.#scrollToAnchor(selRange)
                 }
             })
-            doc.addEventListener('focusin', e => this.scrolled ? null :
+            // Lirr : le <body> reçoit le focus à chaque appui (tabindex=-1, contre « Toucher pour
+            // rechercher » de Chrome). Il ne faut pas y « ramener » la page : ce serait un faux
+            // déplacement (relocate) qui fermait le menu d'un surlignage touché.
+            doc.addEventListener('focusin', e => this.scrolled
+                || e.target === doc.body || e.target === doc.documentElement ? null :
                 // NOTE: `requestAnimationFrame` is needed in WebKit
                 requestAnimationFrame(() => this.#scrollToAnchor(e.target)))
         })
