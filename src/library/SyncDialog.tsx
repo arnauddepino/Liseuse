@@ -252,7 +252,10 @@ export function SyncDialog({ onClose, justConnected }: { onClose: () => void; ju
   return (
     <div class="modal-back" onClick={onClose}>
       <div class="modal sync-modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Synchronisation</h3>
+        <h3 class="with-brand">
+          <img class="brand" src="./logo.svg" alt="" height="28" />
+          Synchronisation
+        </h3>
         <p class="muted small">
           Livres, positions de lecture, surlignages, notes et signets sont partagés entre tes appareils via le serveur. Les
           réglages d'affichage restent propres à chaque appareil.
