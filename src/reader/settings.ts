@@ -169,5 +169,7 @@ export function applyThemeVars(s: ReaderSettings) {
   root.style.setProperty('--book-fg', t.fg)
   root.style.setProperty('--book-ui', t.ui)
   root.dataset.dark = t.dark ? '1' : '0'
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.ui)
+  // barre d'état d'Android dans la couleur du fond de la page : elle se fond dans le livre, comme
+  // dans une liseuse (icônes visibles, pas de bandeau distinct)
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.bg)
 }

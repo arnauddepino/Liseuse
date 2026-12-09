@@ -16,14 +16,12 @@ export default defineConfig({
         short_name: 'Lirr',
         description: 'Lecteur de livres EPUB',
         lang: 'fr',
-        // plein écran, comme une liseuse : pas de barre d'état ni de bande de navigation par gestes
-        // (un glissement depuis le bord les fait réapparaître ; Lirr affiche déjà l'heure et la batterie).
-        // La bande de l'appareil photo est occupée à son tour au premier appui (voir immersive.ts).
-        display: 'fullscreen',
+        // barre d'état et barre de gestes visibles (notifications, réglages rapides) : la barre d'état
+        // prend la couleur du fond de la page (voir applyThemeVars), la barre de gestes celle-ci
+        display: 'standalone',
         orientation: 'any',
         background_color: '#F5EDDC',
-        // couleur des barres système quand elles réapparaissent (celle des barres du thème Noir)
-        theme_color: '#111111',
+        theme_color: '#000000',
         start_url: './',
         scope: './',
         icons: [

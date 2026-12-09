@@ -1,16 +1,7 @@
-// Mode immersif sur Android, comme une liseuse : la page occupe tout l'écran, y compris la bande
-// de l'appareil photo en haut (l'application installée en « fullscreen » la laisse vide).
-// L'API plein écran ne peut être appelée que pendant un geste de l'utilisateur : on la demande au
-// premier appui, puis à chaque retour dans l'appli (Android la quitte quand on change d'appli).
-// Lirr affiche l'heure et la batterie dans sa ligne d'information, placée dans cette bande.
-
-const installed = () => ['fullscreen', 'standalone', 'minimal-ui'].some((m) => matchMedia(`(display-mode: ${m})`).matches)
-
-export function enterImmersive() {
-  if (document.fullscreenElement || !document.fullscreenEnabled) return
-  if (!/Android/i.test(navigator.userAgent) || !installed()) return
-  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
-}
+// Dimensions de l'écran pour le lecteur.
+// L'application est affichée avec sa barre d'état et sa barre de gestes (manifeste « standalone »).
+// Si l'écran passe en plein écran (Android le fait parfois), une barre système qui apparaît un
+// instant ne doit pas faire sauter la page.
 
 // ------------------------------------------------------------------ dimensions stables
 // Quand on fait apparaître la barre d'état d'un glissement, Android change un instant la taille
@@ -71,9 +62,8 @@ export function onSafe(fn: (s: Safe) => void) {
   return () => listeners.delete(fn)
 }
 
-/** À appeler une fois : tout appui dans l'appli (hors du livre) relance le mode immersif. */
+/** À appeler une fois au démarrage. */
 export function watchImmersive() {
-  document.addEventListener('pointerup', enterImmersive, true)
   window.addEventListener('resize', update)
   document.addEventListener('fullscreenchange', () => requestAnimationFrame(update))
   screen.orientation?.addEventListener?.('change', update)
