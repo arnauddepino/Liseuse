@@ -6,6 +6,7 @@ import './styles.css'
 import { applyThemeVars, loadSettings } from './reader/settings'
 import { consumeConnectLink, startAutoSync } from './sync'
 import { startAudioMaintenance } from './audio/offline'
+import { watchImmersive } from './immersive'
 
 loadSettings().then(applyThemeVars)
 
@@ -47,4 +48,5 @@ function App() {
   return <Library justConnected={justConnected} onOpen={(id) => (location.hash = `#/livre/${id}`)} />
 }
 
+watchImmersive()
 render(<App />, document.getElementById('app')!)
