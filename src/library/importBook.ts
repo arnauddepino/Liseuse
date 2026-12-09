@@ -1,5 +1,6 @@
 import { makeBook } from '../foliate/view.js'
-import { Books, db, notifyChange, sha1Id, type BookRecord } from '../db'
+import * as CFI from '../foliate/epubcfi.js'
+import { Books, db, notifyChange, sha1Id, type AnnotationRecord, type BookRecord } from '../db'
 import { textOf } from '../meta'
 
 export const bookTitle = (book: any, fallback = 'Sans titre') => textOf(book?.metadata?.title) || fallback
@@ -13,16 +14,18 @@ async function coverOf(file: File): Promise<Blob | null> {
   }
 }
 
-const SUPPORTED = /\.(epub|mobi|azw3?|fb2|fbz|fb2\.zip|cbz|kf8)$/i
+const SUPPORTED = /\.(epub|mobi|azw3?|fb2|fbz|fb2\.zip|cbz|kf8|pdf)$/i
+const isPdf = (f: File) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf'
 
 /**
  * Ajoute un fichier à la bibliothèque. Renvoie l'identifiant du livre.
  * `shared` : visible par la famille sur le serveur (oui par défaut ; sans effet si le livre y est déjà).
  */
-export async function importBook(file: File, shared = true): Promise<string> {
-  if (!SUPPORTED.test(file.name) && file.type !== 'application/epub+zip') {
+export async function importBook(file: File, shared = true, onStep?: (step: string) => void): Promise<string> {
+  if (!SUPPORTED.test(file.name) && file.type !== 'application/epub+zip' && file.type !== 'application/pdf') {
     throw new Error(`Format non pris en charge : ${file.name}`)
   }
+  if (isPdf(file)) return importPdf(file, shared, onStep)
   const id = await sha1Id(file)
   const existing = await Books.get(id)
   const d = await db()
@@ -67,4 +70,85 @@ export async function importBook(file: File, shared = true): Promise<string> {
   await tx.done
   notifyChange()
   return id
+}
+
+// ------------------------------------------------------------------ PDF
+// Un PDF est converti en EPUB à l'import : texte remis en livre (paragraphes, chapitres du
+// sommaire, sans en-têtes ni numéros de page). Il se lit, se surligne, s'écoute et se
+// synchronise ensuite comme n'importe quel EPUB. Les surlignages faits dans le PDF avec un autre
+// lecteur sont repris.
+
+async function importPdf(file: File, shared: boolean, onStep?: (step: string) => void): Promise<string> {
+  const { convertPdf } = await import('../pdf/convert')
+  const conv = await convertPdf(file, onStep)
+  onStep?.('Ajout à la bibliothèque')
+  const id = await importBook(conv.epub, shared)
+  const d = await db()
+  // l'EPUB produit n'a pas d'image : la couverture est la première page du PDF
+  if (conv.cover && !(await d.count('covers', id))) await d.put('covers', conv.cover, id)
+  if (conv.marks.length) {
+    onStep?.('Reprise des surlignages')
+    await addPdfHighlights(id, conv)
+  }
+  notifyChange()
+  return id
+}
+
+/** Nom de couleur Lirr le plus proche d'une couleur RVB (0..255 ou 0..1). */
+function colorName(rgb?: [number, number, number]): string {
+  if (!rgb) return 'yellow'
+  const [r, g, b] = rgb.map((v) => (v <= 1 ? v * 255 : v))
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  if (max - min < 30) return 'yellow'
+  let h = max === r ? ((g - b) / (max - min)) * 60 : max === g ? ((b - r) / (max - min)) * 60 + 120 : ((r - g) / (max - min)) * 60 + 240
+  if (h < 0) h += 360
+  if (h < 20 || h >= 320) return 'pink'
+  if (h < 75) return 'yellow'
+  if (h < 165) return 'green'
+  if (h < 255) return 'blue'
+  return 'purple'
+}
+
+async function addPdfHighlights(bookId: string, conv: import('../pdf/convert').PdfConversion) {
+  const { blockId } = await import('../pdf/epub')
+  const book = await makeBook(conv.epub)
+  const d = await db()
+  const now = Date.now()
+  const docs = new Map<number, Document>()
+  for (const m of conv.marks) {
+    // identifiant tiré de la position : un second import du même PDF ne crée pas de doublon,
+    // et un surlignage supprimé dans Lirr n'est pas recréé
+    const annId = (await sha1Id(new Blob([`${bookId}:${m.chapter}:${m.start.block}:${m.start.offset}:${m.end.block}:${m.end.offset}`]))) + 'pdf'
+    if (await d.get('annotations', annId)) continue
+    const section = book.sections[m.chapter]
+    if (!section) continue
+    let doc = docs.get(m.chapter)
+    if (!doc) {
+      doc = (await section.createDocument()) as Document
+      docs.set(m.chapter, doc)
+    }
+    const startNode = doc.getElementById(blockId(m.start.block))?.firstChild
+    const endNode = doc.getElementById(blockId(m.end.block))?.firstChild
+    if (!startNode || !endNode) continue
+    const range = doc.createRange()
+    range.setStart(startNode, Math.min(m.start.offset, startNode.textContent?.length ?? 0))
+    range.setEnd(endNode, Math.min(m.end.offset, endNode.textContent?.length ?? 0))
+    const rec: AnnotationRecord = {
+      id: annId,
+      bookId,
+      kind: 'highlight',
+      cfi: CFI.joinIndir(section.cfi ?? CFI.fake.fromIndex(m.chapter), CFI.fromRange(range)),
+      text: m.text,
+      color: colorName(m.mark.color),
+      style: 'highlight',
+      note: m.mark.note ?? '',
+      chapter: conv.chapters[m.chapter]?.title ?? '',
+      progress: m.progress,
+      createdAt: m.mark.date ?? now,
+      updatedAt: now,
+    }
+    await d.put('annotations', rec)
+  }
+  book.destroy?.()
 }
