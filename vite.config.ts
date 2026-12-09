@@ -17,7 +17,8 @@ export default defineConfig({
         description: 'Lecteur de livres EPUB',
         lang: 'fr',
         // plein écran, comme une liseuse : pas de barre d'état ni de bande de navigation par gestes
-        // (un glissement depuis le bord les fait réapparaître ; Lirr affiche déjà l'heure et la batterie)
+        // (un glissement depuis le bord les fait réapparaître ; Lirr affiche déjà l'heure et la batterie).
+        // La bande de l'appareil photo est occupée à son tour au premier appui (voir immersive.ts).
         display: 'fullscreen',
         orientation: 'any',
         background_color: '#F5EDDC',

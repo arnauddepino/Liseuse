@@ -7,6 +7,7 @@ import * as CFI from '../foliate/epubcfi.js'
 import { Listen } from '../audio/Listen'
 import { getCatalog, getStatus, onStatus, syncNow } from '../sync'
 import { PdfPane } from './PdfPane'
+import { enterImmersive } from '../immersive'
 import { cfiForPage, pageAt, pageLabels, pageSpan } from './pdfPages'
 import {
   HIGHLIGHT_COLORS,
@@ -515,6 +516,9 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   function onLoad(e: CustomEvent) {
     const { doc, index } = e.detail as { doc: Document; index: number }
     const v = viewRef.current
+
+    // les appuis dans le livre (cadre à part) relancent aussi le mode immersif
+    doc.addEventListener('pointerup', enterImmersive, true)
 
     // « Toucher pour rechercher » de Chrome Android : un appui bref sur un mot ouvre une barre de
     // recherche Google. Chrome ne le fait pas sur un élément pouvant recevoir le focus, ni quand
