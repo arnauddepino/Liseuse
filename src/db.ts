@@ -16,6 +16,8 @@ export interface BookRecord {
   finished?: boolean
   deleted?: boolean // retiré de ma bibliothèque
   shared?: boolean // choix fait à l'import : livre visible par la famille sur le serveur
+  /** Livre converti depuis un PDF : l'original est gardé sur le serveur (affichage page par page). */
+  original?: { format: 'pdf'; size: number }
 }
 
 export type AnnotationKind = 'highlight' | 'bookmark'
@@ -31,6 +33,7 @@ export interface AnnotationRecord {
   style: HighlightStyle
   note: string
   chapter: string
+  page?: string // numéro de page imprimé du PDF d'origine (livres convertis)
   progress: number
   createdAt: number
   updatedAt: number
@@ -45,6 +48,8 @@ interface Schema {
   kv: { key: string; value: unknown }
   /** Audio téléchargé, clé « livre/voix/chapitre » : conservé pour l'écoute hors ligne */
   audio: { key: string; value: { blob: Blob; units: AudioUnitTiming[]; savedAt: number } }
+  /** PDF d'origine présent sur cet appareil (en attente d'envoi, ou gardé hors ligne) */
+  originals: { key: string; value: Blob }
 }
 
 /** Minutage d'une phrase dans l'audio d'un chapitre (secondes). */
@@ -57,7 +62,7 @@ export interface AudioUnitTiming {
 let dbp: Promise<IDBPDatabase<Schema>> | null = null
 
 export const db = () =>
-  (dbp ??= openDB<Schema>('liseuse', 2, {
+  (dbp ??= openDB<Schema>('liseuse', 3, {
     upgrade(d, oldVersion) {
       if (oldVersion < 1) {
         d.createObjectStore('books', { keyPath: 'id' })
@@ -68,6 +73,7 @@ export const db = () =>
         d.createObjectStore('kv')
       }
       if (oldVersion < 2) d.createObjectStore('audio')
+      if (oldVersion < 3) d.createObjectStore('originals')
     },
   }))
 
@@ -121,7 +127,8 @@ export const Books = {
   async remove(id: string) {
     const d = await db()
     const b = await d.get('books', id)
-    const tx = d.transaction(['books', 'files', 'covers', 'annotations', 'audio'], 'readwrite')
+    const tx = d.transaction(['books', 'files', 'covers', 'annotations', 'audio', 'originals'], 'readwrite')
+    await tx.objectStore('originals').delete(id)
     for (const k of await tx.objectStore('audio').getAllKeys(IDBKeyRange.bound(`${id}/`, `${id}/\uffff`))) await tx.objectStore('audio').delete(k)
     if (b) await tx.objectStore('books').put({ ...b, deleted: true, updatedAt: Date.now() })
     await tx.objectStore('files').delete(id)

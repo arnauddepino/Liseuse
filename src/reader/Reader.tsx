@@ -5,7 +5,9 @@ import { Overlayer } from '../foliate/overlayer.js'
 import { Annotations, Books, KV, uid, type AnnotationRecord, type AudioUnitTiming, type BookRecord } from '../db'
 import * as CFI from '../foliate/epubcfi.js'
 import { Listen } from '../audio/Listen'
-import { getStatus, onStatus, syncNow } from '../sync'
+import { getCatalog, getStatus, onStatus, syncNow } from '../sync'
+import { PdfPane } from './PdfPane'
+import { cfiForPage, pageAt, pageLabels, pageSpan } from './pdfPages'
 import {
   HIGHLIGHT_COLORS,
   THEMES,
@@ -70,6 +72,9 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const [sheet, setSheet] = useState(false)
   const [listenOpen, setListenOpen] = useState(false)
   const [coverUrl, setCoverUrl] = useState<string | null>(null)
+  // livre converti depuis un PDF : l'original s'affiche page par page
+  const [hasOriginal, setHasOriginal] = useState(false)
+  const [pdfOpen, setPdfOpen] = useState<{ start: number; labels: Map<number, string> } | null>(null)
   // phrase en cours de lecture à voix haute (surlignée, les pages la suivent)
   const ttsCfi = useRef<string | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
@@ -266,6 +271,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
             style,
             note: '',
             chapter: locRef.current?.tocLabel ?? '',
+            // numéro de page imprimé du PDF d'origine, pour citer le livre (livres convertis)
+            ...(pageSpan(sel.range) ? { page: pageSpan(sel.range)! } : {}),
             progress: locRef.current?.fraction ?? 0,
             createdAt: now,
             updatedAt: now,
@@ -350,6 +357,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       }
       setMissing(false)
       setRecord(rec)
+      if (rec?.original) setHasOriginal(true)
+      else getCatalog().then((c) => setHasOriginal(!!c.books.find((e) => e.id === bookId)?.original))
       localPosAt.current = rec.positionAt ?? 0
       speed.current = await KV.get<Speed>('speed', { secPerPage: 0, secPerLoc: 0 })
       await refreshAnns()
@@ -840,8 +849,27 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
             </button>
             <div class="chrome-title">
               <div>{record?.title}</div>
-              <small>{loc?.tocLabel}</small>
+              <small>
+                {loc?.tocLabel}
+                {hasOriginal && pageSpan(loc?.range) ? ` · p. ${pageSpan(loc?.range)}` : ''}
+              </small>
             </div>
+            {hasOriginal && (
+              <button
+                class="icon"
+                title="Page d'origine (PDF)"
+                onClick={async () => {
+                  const b = viewRef.current?.book
+                  if (!b) return
+                  const here = pageAt(locRef.current?.range)
+                  const labels = await pageLabels(b as never)
+                  setChrome(false)
+                  setPdfOpen({ start: here?.index ?? 0, labels })
+                }}
+              >
+                📄
+              </button>
+            )}
             <button
               class="icon"
               onClick={() => {
@@ -917,6 +945,24 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           getStart={getListenStart}
           compare={CFI.compare}
           onUnit={onUnit}
+        />
+      )}
+
+      {pdfOpen && record && (
+        <PdfPane
+          bookId={bookId}
+          title={record.title}
+          start={pdfOpen.start}
+          labels={pdfOpen.labels}
+          onClose={async (page) => {
+            setPdfOpen(null)
+            // retour au texte, au passage qui ouvre la page qu'on regardait
+            const b = viewRef.current?.book
+            if (page !== pdfOpen.start && b) {
+              const cfi = await cfiForPage(b as never, page)
+              if (cfi) goTo(cfi)
+            }
+          }}
         />
       )}
 

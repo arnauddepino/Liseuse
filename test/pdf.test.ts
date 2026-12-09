@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { unzipSync, strFromU8 } from 'fflate'
 import { buildBook, type PdfItem, type PdfPage } from '../src/pdf/layout.ts'
 import { fromFileName, isbnInText, parseBnfRecord } from '../src/pdf/identify.ts'
-import { buildEpub } from '../src/pdf/epub.ts'
+import { buildEpub, parsePages } from '../src/pdf/epub.ts'
 
 // Page simulée : lignes de 13 pt, marge gauche 46, droite 310, interligne 13,5
 const H = 13
@@ -65,10 +65,21 @@ test('texte remis en paragraphes : coupures recollées, en-têtes et numéros de
     'Une citation en retrait sur plusieurs lignes, toutes alignées sur le même retrait, reste un seul paragraphe.',
     'Retour à la marge : nouveau paragraphe qui termine le chapitre.',
   ])
-  assert.deepEqual(chapters[1].blocks, [
+  assert.deepEqual(chapters[1].blocks.map(({ kind, text }) => ({ kind, text })), [
     { kind: 'h', text: 'CHAPITRE DEUX' },
     { kind: 'p', text: 'Le deuxième chapitre commence avec du texte normal, et un trait d’union de coupure explicite qui doit disparaître.' },
   ])
+})
+
+test('chaque paragraphe sait de quelles pages il vient, avec le numéro imprimé', () => {
+  const { chapters, pageLabels } = buildBook(demoPages(), [{ page: 0, title: 'Un' }])
+  // pieds de page « 12 », « 13 », « 14 » : la première page du fichier porte le numéro 12
+  assert.deepEqual(pageLabels, ['12', '13', '14'])
+  const second = chapters[0].blocks[1]
+  assert.equal(second.pages.length, 2, 'paragraphe à cheval sur deux pages')
+  assert.deepEqual(second.pages[0], [0, 0])
+  assert.equal(second.pages[1][1], 1)
+  assert.ok(second.text.slice(second.pages[1][0]).startsWith('se termine en haut'))
 })
 
 test('surlignage du PDF retrouvé dans le texte, bornes calées sur les mots', () => {
@@ -127,5 +138,12 @@ test('EPUB : valide, et identique d’une conversion à l’autre (même livre, 
   const opf = strFromU8(files['OEBPS/content.opf'])
   assert.ok(opf.includes('<dc:title id="t1">Titre &amp; co</dc:title>'))
   assert.ok(opf.includes('<dc:identifier id="uid">urn:isbn:9791097088415</dc:identifier>'))
-  assert.ok(strFromU8(files['OEBPS/c001.xhtml']).includes('<p id="b1">Premier paragraphe'))
+  assert.ok(strFromU8(files['OEBPS/c001.xhtml']).includes('<p id="b1" data-pages="0:0:1">Premier paragraphe'))
+  const labelled = strFromU8(unzipSync(buildEpub(chapters, info, ['12', '13', '14']))['OEBPS/c001.xhtml'])
+  assert.match(labelled, /<p id="b2" data-pages="0:0:12 \d+:1:13">Second paragraphe/)
+})
+
+test('attribut des pages relu tel qu’écrit', () => {
+  assert.deepEqual(parsePages('0:56:55 336:57:56'), [[0, 56, '55'], [336, 57, '56']])
+  assert.deepEqual(parsePages(null), [])
 })
