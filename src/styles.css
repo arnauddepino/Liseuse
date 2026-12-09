@@ -90,10 +90,11 @@ input, select, textarea { font: inherit; color: inherit; }
 }
 
 /* ------------------------------------------------------------ Lecteur */
-.reader { position: fixed; inset: 0; overflow: hidden; }
+.reader { position: fixed; top: 0; left: 0; right: 0; height: var(--app-h, 100%); overflow: hidden; }
+/* zones sûres figées (voir immersive.ts) : la barre d'état qui apparaît ne fait plus sauter la page */
 .book-host {
   position: absolute; inset: 0;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding: var(--safe-top, env(safe-area-inset-top)) env(safe-area-inset-right) var(--safe-bottom, env(safe-area-inset-bottom)) env(safe-area-inset-left);
 }
 .book-host foliate-view { display: block; width: 100%; height: 100%; }
 .info {
@@ -101,12 +102,15 @@ input, select, textarea { font: inherit; color: inherit; }
   padding: 0 max(18px, env(safe-area-inset-right)) 0 max(18px, env(safe-area-inset-left));
   font-size: 11.5px; opacity: 0.55; pointer-events: none; font-variant-numeric: tabular-nums; z-index: 1;
 }
-.info.top { top: env(safe-area-inset-top); padding-right: max(44px, env(safe-area-inset-right)); }
-.info.bottom { bottom: env(safe-area-inset-bottom); }
+.info.top { top: var(--safe-top, env(safe-area-inset-top)); padding-right: max(44px, env(safe-area-inset-right)); }
+/* dans la bande de l'appareil photo, comme la barre d'état d'une liseuse : de part et d'autre de la caméra */
+.info.top.in-band { top: 0; }
+.info.in-band .info-l, .info.in-band .info-r { max-width: calc(50% - 34px); overflow: hidden; text-overflow: ellipsis; }
+.info.bottom { bottom: var(--safe-bottom, env(safe-area-inset-bottom)); }
 .info-l { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .info-r { white-space: nowrap; }
 .ribbon {
-  position: absolute; top: env(safe-area-inset-top); right: 14px; width: 18px; height: 30px; z-index: 2; pointer-events: none;
+  position: absolute; top: var(--safe-top, env(safe-area-inset-top)); right: 14px; width: 18px; height: 30px; z-index: 2; pointer-events: none;
   background: #c0392b; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 75%, 0 100%);
 }
 .dimmer { position: fixed; inset: 0; background: #000; pointer-events: none; z-index: 50; }
@@ -119,7 +123,7 @@ input, select, textarea { font: inherit; color: inherit; }
 }
 .chrome-top {
   top: 0; display: flex; align-items: center; gap: 4px;
-  padding: calc(env(safe-area-inset-top) + 6px) max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
+  padding: calc(var(--safe-top, env(safe-area-inset-top)) + 6px) max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
 }
 .chrome-title { flex: 1; min-width: 0; padding: 0 6px; }
 .chrome-title div { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
