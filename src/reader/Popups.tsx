@@ -1,3 +1,4 @@
+import { Icon } from '../ui/Icon'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { AnnotationRecord, HighlightStyle } from '../db'
 import { HIGHLIGHT_COLORS } from './settings'
@@ -33,10 +34,13 @@ function ColorRow({
   current,
   style,
   onPick,
+  live,
 }: {
   current?: string
   style: HighlightStyle
   onPick: (color: string, style: HighlightStyle) => void
+  /** surlignage existant : changer de style s'applique tout de suite, avec la couleur actuelle */
+  live?: boolean
 }) {
   const [st, setSt] = useState<HighlightStyle>(style)
   return (
@@ -54,7 +58,14 @@ function ColorRow({
       </div>
       <div class="pop-styles">
         {STYLES.map((x) => (
-          <button key={x.id} class={st === x.id ? 'on' : ''} onClick={() => setSt(x.id)}>
+          <button
+            key={x.id}
+            class={st === x.id ? 'on' : ''}
+            onClick={() => {
+              setSt(x.id)
+              if (live) onPick(current ?? 'yellow', x.id)
+            }}
+          >
             {x.label}
           </button>
         ))}
@@ -101,18 +112,34 @@ export function AnnotationPopup(props: {
       <div class="popup-back" onClick={props.onClose} />
       <div class="popup" style={place(props.rect, 320, ann.note ? 220 : 150)}>
         {ann.note && <div class="pop-note">{ann.note}</div>}
-        <ColorRow current={ann.color} style={ann.style} onPick={props.onColor} />
-        <div class="pop-actions">
-          <button onClick={props.onNote}>{ann.note ? 'Modifier la note' : 'Ajouter une note'}</button>
+        <ColorRow current={ann.color} style={ann.style} onPick={props.onColor} live />
+        <div class="pop-actions icons">
+          <button onClick={props.onNote}>
+            <Icon name="note-pencil" />
+            Note
+          </button>
           <button
             onClick={() => {
               navigator.clipboard?.writeText(ann.text)
               props.onClose()
             }}
           >
+            <Icon name="copy" />
             Copier
           </button>
+          {'share' in navigator && (
+            <button
+              onClick={() => {
+                navigator.share({ text: `« ${ann.text} »` }).catch(() => {})
+                props.onClose()
+              }}
+            >
+              <Icon name="share-network" />
+              Partager
+            </button>
+          )}
           <button class="danger" onClick={props.onDelete}>
+            <Icon name="trash" />
             Supprimer
           </button>
         </div>

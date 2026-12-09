@@ -317,3 +317,9 @@ input, select, textarea { font: inherit; color: inherit; }
 .stepper button::after { inset: -5px -3px; }
 .lib-tools .sync-badge, .lib-tools .btn-primary { min-height: 40px; }
 .empty-title { font-size: 18px; font-weight: 600; color: var(--book-fg); }
+
+/* Menu d'un surlignage : actions avec icône au-dessus du libellé */
+.pop-actions.icons button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 4px; font-size: 12.5px; }
+.pop-actions.icons button .ico { font-size: 20px; }
+.toast.undo { display: flex; align-items: center; gap: 14px; pointer-events: auto; white-space: nowrap; }
+.toast.undo button { font-weight: 600; color: #E8C27A; padding: 8px 4px; }

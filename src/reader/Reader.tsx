@@ -262,6 +262,17 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     [refreshAnns],
   )
 
+  const [undo, setUndo] = useState<AnnotationRecord[] | null>(null)
+  const undoTimer = useRef<number>()
+  const restoreAnns = async (list: AnnotationRecord[]) => {
+    window.clearTimeout(undoTimer.current)
+    setUndo(null)
+    for (const x of list) await Annotations.put({ ...x, deleted: false })
+    await refreshAnns()
+    const a = list[0]
+    if (a?.kind === 'highlight') await viewRef.current?.addAnnotation({ value: a.cfi }).catch(() => {})
+  }
+
   const deleteAnn = useCallback(
     async (a: AnnotationRecord) => {
       // Le même passage surligné sur deux appareils donne deux enregistrements : on retire les deux,
@@ -270,6 +281,10 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       for (const x of [a, ...twins]) await Annotations.remove(x)
       if (a.kind === 'highlight') await viewRef.current?.deleteAnnotation({ value: a.cfi }).catch(() => {})
       await refreshAnns()
+      // « Annuler » pendant quelques secondes plutôt qu'une demande de confirmation
+      window.clearTimeout(undoTimer.current)
+      setUndo([a, ...twins])
+      undoTimer.current = window.setTimeout(() => setUndo(null), 6000)
     },
     [bookId, refreshAnns],
   )
@@ -479,10 +494,15 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       }
     }
     lastTurn.current = { t: now, loc: l.location?.current ?? 0, page: l.page }
+    // un simple appui sur la page déclenche aussi « relocate » (recalage de la page, sans
+    // déplacement) : on ne ferme le menu de sélection ou d'un surlignage que si la page a changé
+    const moved = locRef.current?.cfi !== l.cfi
     locRef.current = l
     setLoc(l)
-    setSelection(null)
-    setActiveAnn(null)
+    if (moved) {
+      setSelection(null)
+      setActiveAnn(null)
+    }
     window.clearTimeout(saveTimer.current)
     if (!userMoved.current) return
     setRemotePos(null)
@@ -746,6 +766,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           else return
           break
         case 'Escape':
+          setActiveAnn(null)
           setChrome(false)
           setPanel(null)
           setSheet(false)
@@ -885,6 +906,12 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           {bookmarkHere && <div class="ribbon" title="Signet" />}
           <div class="dimmer" style={{ opacity: 1 - s.brightness }} />
           {brightnessHint !== null && <div class="toast">Luminosité {Math.round(brightnessHint * 100)} %</div>}
+          {undo && (
+            <div class="toast undo" role="status">
+              {undo[0].kind === 'bookmark' ? 'Signet supprimé' : 'Surlignage supprimé'}
+              <button onClick={() => restoreAnns(undo)}>Annuler</button>
+            </div>
+          )}
         </>
       )}
 
@@ -1066,8 +1093,12 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           ann={activeAnn.ann}
           rect={activeAnn.rect}
           onColor={async (color, style) => {
-            await saveAnn({ ...activeAnn.ann, color, style })
-            setActiveAnn(null)
+            const styleOnly = color === activeAnn.ann.color && style !== activeAnn.ann.style
+            const ann = { ...activeAnn.ann, color, style }
+            await saveAnn(ann)
+            // changer le style laisse le menu ouvert (on peut encore changer la couleur)
+            if (styleOnly) setActiveAnn((cur) => (cur ? { ...cur, ann } : cur))
+            else setActiveAnn(null)
           }}
           onNote={() => {
             setNoteEdit(activeAnn.ann)
