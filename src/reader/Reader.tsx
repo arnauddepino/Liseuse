@@ -516,6 +516,15 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     const { doc, index } = e.detail as { doc: Document; index: number }
     const v = viewRef.current
 
+    // « Toucher pour rechercher » de Chrome Android : un appui bref sur un mot ouvre une barre de
+    // recherche Google. Chrome ne le fait pas sur un élément pouvant recevoir le focus, ni quand
+    // la page traite l'appui (preventDefault, voir plus bas). La sélection par appui prolongé, qui
+    // sert aux surlignages, n'est pas touchée.
+    if (doc.body) {
+      doc.body.setAttribute('tabindex', '-1')
+      doc.body.style.outline = 'none'
+    }
+
     // Appui bref ou appui prolongé ?
     // Un appui bref sert uniquement à l'interface (menu, tourner la page) : s'il provoque une
     // sélection de mot (Chrome Android le fait parfois), elle est annulée. Seul l'appui
@@ -600,6 +609,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
         else return
       }
       const x = frameRect(doc).left + ev.clientX
+      // l'appui est traité par Lirr (page, menu) : Chrome ne lance pas sa recherche
+      ev.preventDefault()
       window.setTimeout(() => {
         if (Date.now() < ignoreTapUntil.current) return
         doTap(x)
