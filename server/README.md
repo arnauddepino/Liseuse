@@ -14,7 +14,14 @@ Données (écrites de façon atomique) :
 - `data/users.json` : membres de la famille (nom et empreinte de leur clé, jamais la clé elle-même) ;
 - `data/users/<personne>/state.json` : bibliothèque personnelle (position, terminé, notes, signets) ;
 - `data/catalog.json` : livres du serveur, avec la personne qui les a ajoutés et leur partage ;
-- `data/files/` (un fichier par livre), `data/audio/<livre>/<voix>/` (audio, commun à tous).
+- `data/files/` (un fichier par livre), `data/audio/<livre>/<voix>/` (audio, commun à tous) ;
+- `data/covers/` (une couverture par livre). La fiche de chaque livre (ISBN, sujets, éditeur, langue, date, série,
+  résumé) est dans `catalog.json`.
+
+Fiche et couverture sont envoyées une fois par livre, par un appareil qui a le fichier (y compris pour les
+livres ajoutés avant la v0.6, au fil des synchronisations). La famille voit ainsi la couverture des livres
+qu'elle n'a pas téléchargés. Routes : `GET`/`PUT /api/meta/<livre>` (fiche complète, résumé compris ; le
+catalogue de `/api/sync` donne la fiche sans le résumé) et `GET`/`PUT /api/covers/<livre>`.
 Modèle de voix : `models/`.
 
 Accès : la clé `SYNC_SECRET` est celle de l'administrateur (nom affiché : `ADMIN_NAME`, Arnaud par

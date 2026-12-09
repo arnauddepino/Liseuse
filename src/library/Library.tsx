@@ -2,24 +2,31 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Books, type BookRecord } from '../db'
 import { importBook } from './importBook'
 import { SyncBadge, SyncDialog, useSyncStatus } from './SyncDialog'
-import { deleteForAll, getCatalog, getMe, setShared, syncNow, type CatalogEntry, type Me } from '../sync'
+import { deleteForAll, getCatalog, getMe, remoteCover, setShared, syncNow, type CatalogEntry, type Me } from '../sync'
 
 type Sort = 'recent' | 'title' | 'author' | 'progress'
 
-function Cover({ book }: { book: Pick<BookRecord, 'id' | 'title' | 'author'> }) {
+/**
+ * Couverture du livre : celle de l'appareil si le fichier est ici, sinon celle du serveur
+ * (`remote` : sa version dans le catalogue), sinon une couverture générée.
+ */
+function Cover({ book, remote }: { book: Pick<BookRecord, 'id' | 'title' | 'author'>; remote?: number }) {
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => {
     let u: string | null = null
-    Books.cover(book.id).then((b) => {
-      if (b) {
+    let gone = false
+    ;(async () => {
+      const b = (await Books.cover(book.id)) ?? (await remoteCover(book.id, remote))
+      if (b && !gone) {
         u = URL.createObjectURL(b)
         setUrl(u)
       }
-    })
+    })()
     return () => {
+      gone = true
       if (u) URL.revokeObjectURL(u)
     }
-  }, [book.id])
+  }, [book.id, remote])
   if (url) return <img class="cover-img" src={url} alt="" loading="lazy" />
   // Couverture générée : titre et auteur sur fond coloré stable
   const hue = [...book.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)
@@ -111,6 +118,8 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
       .sort((a, b) => b.addedAt - a.addedAt)
   }, [catalog, books, query])
   const showTabs = sync.configured && catalog.length > 0
+  // version de la couverture du serveur, par livre (pour les livres dont le fichier n'est pas ici)
+  const serverCover = useMemo(() => new Map(catalog.map((e) => [e.id, e.cover])), [catalog])
   const inFamily = showTabs && tab === 'family'
 
   async function addFromFamily(e: CatalogEntry) {
@@ -255,7 +264,7 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
             {family.map((e) => (
               <div class="book" key={e.id}>
                 <button class="book-cover" onClick={() => setFamFor(e)} aria-label={`${e.title} : ajouter à ma bibliothèque`}>
-                  <Cover book={e} />
+                  <Cover book={e} remote={e.cover} />
                 </button>
                 <button class="book-info" onClick={() => setFamFor(e)}>
                   <div class="book-title">{e.title}</div>
@@ -271,7 +280,7 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
       {!inFamily && current && !query && (
         <button class="continue" onClick={() => onOpen(current.id)}>
           <div class="continue-cover">
-            <Cover key={`${current.id}-${rev}`} book={current} />
+            <Cover key={`${current.id}-${rev}`} book={current} remote={serverCover.get(current.id)} />
           </div>
           <div class="continue-text">
             <div class="continue-label">Reprendre la lecture</div>
@@ -310,7 +319,7 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
                   openMenu(b)
                 }}
               >
-                <Cover key={`${b.id}-${rev}`} book={b} />
+                <Cover key={`${b.id}-${rev}`} book={b} remote={serverCover.get(b.id)} />
                 {b.progress > 0 && (
                   <div class="book-progress">
                     <div style={{ width: `${b.progress * 100}%` }} />

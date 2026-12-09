@@ -1,18 +1,6 @@
 import { makeBook } from '../foliate/view.js'
 import { Books, db, notifyChange, sha1Id, type BookRecord } from '../db'
-
-const textOf = (x: unknown): string => {
-  if (!x) return ''
-  if (typeof x === 'string') return x
-  if (Array.isArray(x)) return x.map(textOf).filter(Boolean).join(', ')
-  if (typeof x === 'object') {
-    const o = x as Record<string, unknown>
-    if ('name' in o) return textOf(o.name)
-    const first = Object.values(o)[0]
-    return textOf(first)
-  }
-  return String(x)
-}
+import { textOf } from '../meta'
 
 export const bookTitle = (book: any, fallback = 'Sans titre') => textOf(book?.metadata?.title) || fallback
 export const bookAuthor = (book: any) => textOf(book?.metadata?.author)

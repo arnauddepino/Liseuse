@@ -33,9 +33,12 @@ if (SECRET.length < 24) {
 const FILES_DIR = join(DATA_DIR, 'files')
 const AUDIO_DIR = join(DATA_DIR, 'audio')
 const PREVIEW_DIR = join(DATA_DIR, 'previews') // extraits de voix, écrits par le générateur
+const COVERS_DIR = join(DATA_DIR, 'covers') // une image par livre, envoyée par un appareil qui a le fichier
+const MAX_COVER = 5 * 1024 * 1024
 const VOICE_RE = /^[a-z]{2,20}$/
 mkdirSync(FILES_DIR, { recursive: true })
 mkdirSync(AUDIO_DIR, { recursive: true })
+mkdirSync(COVERS_DIR, { recursive: true })
 
 // ------------------------------------------------------------------ données
 // Plusieurs lecteurs (la famille), chacun avec sa clé :
@@ -73,7 +76,11 @@ for (const u of users.users)
 users.adminKeys ??= []
 const saveUsers = () => writeJsonAtomic(USERS_FILE, users)
 
-/** @type {{ rev: number, books: Record<string, {rev:number, id:string, title:string, author:string, format:string, size:number, addedAt:number, owner:string, shared:boolean, deleted?:boolean}> }} */
+/**
+ * meta : fiche du livre (ISBN, sujets, éditeur…), absente tant qu'aucun appareil ne l'a envoyée.
+ * cover : version de la couverture (date d'envoi) ; 0 si le livre n'en a pas.
+ * @type {{ rev: number, books: Record<string, {rev:number, id:string, title:string, author:string, format:string, size:number, addedAt:number, owner:string, shared:boolean, deleted?:boolean, meta?:object, cover?:number}> }}
+ */
 let catalog = { rev: 0, books: {} }
 if (existsSync(CATALOG_FILE)) catalog = JSON.parse(readFileSync(CATALOG_FILE, 'utf8'))
 const saveCatalog = () => writeJsonAtomic(CATALOG_FILE, catalog)
@@ -126,6 +133,7 @@ const allUserIds = () => [ADMIN.id, ...users.users.map((u) => u.id)]
 const userName = (uid) => (uid === ADMIN.id ? ADMIN.name : (users.users.find((u) => u.id === uid)?.name ?? 'Ancien membre'))
 
 const fileOf = (id) => join(FILES_DIR, id)
+const coverOf = (id) => join(COVERS_DIR, id)
 const listFiles = () => readdirSync(FILES_DIR).filter((f) => ID_RE.test(f))
 
 const validBook = (r) => r && typeof r === 'object' && typeof r.id === 'string' && ID_RE.test(r.id) && typeof r.updatedAt === 'number'
@@ -172,6 +180,7 @@ function purgeBook(id) {
     if (r && !r.deleted && apply(st, 'books', { ...r, deleted: true, updatedAt: Math.max(now, r.updatedAt + 1) }, mergeBook)) saveState(uid)
   }
   if (existsSync(fileOf(id))) rmSync(fileOf(id))
+  rmSync(coverOf(id), { force: true })
   rmSync(join(AUDIO_DIR, id), { recursive: true, force: true })
   const e = catalog.books[id]
   if (e) touchCatalog({ ...e, deleted: true })
@@ -182,7 +191,11 @@ function purgeBook(id) {
 function catalogFor(user) {
   return Object.values(catalog.books)
     .filter((e) => visible(user, e))
-    .map(({ rev, ...e }) => ({ ...e, ownerName: userName(e.owner), mine: e.owner === user.id }))
+    .map(({ rev, meta, ...e }) => {
+      // le résumé reste sur le serveur (GET /api/meta/<livre>) : le catalogue est renvoyé à chaque changement
+      const { description, ...short } = meta ?? {}
+      return { ...e, ...(meta ? { meta: short } : {}), ownerName: userName(e.owner), mine: e.owner === user.id }
+    })
 }
 
 // ------------------------------------------------------------------ HTTP
@@ -259,6 +272,7 @@ async function handleSync(req, res, user) {
     } else if (rec.deleted && entry && !entry.deleted && !entry.shared && !allUserIds().some((u) => inLibrary(u, b.id))) {
       // livre privé retiré par la seule personne qui l'avait : on libère la place
       if (existsSync(fileOf(b.id))) rmSync(fileOf(b.id))
+      rmSync(coverOf(b.id), { force: true })
       rmSync(join(AUDIO_DIR, b.id), { recursive: true, force: true })
       touchCatalog({ ...entry, deleted: true })
       catalogChanged = true
@@ -462,6 +476,99 @@ function handlePutFile(req, res, id) {
   req.on('error', () => fail(400, 'Envoi interrompu'))
 }
 
+// ------------------------------------------------------------------ fiche et couverture du livre
+// Un appareil qui a le fichier lit ses métadonnées et sa couverture, puis les envoie ici, une fois
+// par livre. La famille voit ainsi la couverture des livres qu'elle n'a pas téléchargés, et les
+// outils autour de Lirr (fiches de lecture) trouvent ISBN et sujets sans ouvrir le fichier.
+
+/** Fiche nettoyée : champs connus seulement, longueurs bornées. */
+function cleanMeta(m) {
+  const str = (x, n) => (typeof x === 'string' ? x.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '')
+  const out = {}
+  if (typeof m.isbn === 'string' && /^97[89]\d{10}$/.test(m.isbn)) out.isbn = m.isbn
+  const subjects = Array.isArray(m.subjects) ? m.subjects.map((x) => str(x, 120)).filter(Boolean).slice(0, 30) : []
+  if (subjects.length) out.subjects = subjects
+  for (const [k, n] of [['subtitle', 300], ['publisher', 200], ['language', 20], ['published', 40], ['series', 200], ['description', 2000]]) {
+    const v = str(m[k], n)
+    if (v) out[k] = v
+  }
+  if (out.series && Number.isFinite(m.seriesIndex)) out.seriesIndex = m.seriesIndex
+  return out
+}
+
+/** Livre du catalogue auquel cette personne a accès (pour lire ou compléter sa fiche), ou null. */
+function bookFor(user, id) {
+  const entry = catalog.books[id]
+  if (!entry || entry.deleted) return null
+  return canAccess(user, id) ? entry : null
+}
+
+async function handlePutMeta(req, res, user, id) {
+  const entry = bookFor(user, id)
+  if (!entry) return send(res, 404, 'Livre inconnu')
+  const body = await readJson(req)
+  const meta = cleanMeta(body)
+  const cover = existsSync(coverOf(id)) ? (entry.cover || Date.now()) : 0
+  if (entry.meta && JSON.stringify(entry.meta) === JSON.stringify(meta) && entry.cover === cover) return send(res, 200, { ok: true, catalogRev: catalog.rev })
+  touchCatalog({ ...entry, meta, cover })
+  saveCatalog()
+  send(res, 200, { ok: true, catalogRev: catalog.rev })
+}
+
+function handleGetMeta(res, user, id) {
+  const entry = bookFor(user, id)
+  if (!entry) return send(res, 404, 'Livre inconnu')
+  send(res, 200, { id, title: entry.title, author: entry.author, meta: entry.meta ?? null, cover: entry.cover ?? null })
+}
+
+/** Type d'image d'après ses premiers octets (jamais d'après ce que l'appareil annonce). */
+function imageType(buf) {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png'
+  if (buf.length > 6 && buf.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif'
+  if (buf.length > 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp'
+  return null
+}
+
+function readBody(req, max) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (c) => {
+      size += c.length
+      if (size > max) {
+        reject(Object.assign(new Error('Image trop volumineuse'), { status: 413 }))
+        req.destroy()
+      } else chunks.push(c)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('error', reject)
+  })
+}
+
+async function handlePutCover(req, res, user, id) {
+  const entry = bookFor(user, id)
+  if (!entry) return send(res, 404, 'Livre inconnu')
+  const buf = await readBody(req, MAX_COVER)
+  if (!imageType(buf)) return send(res, 400, "Ce n'est pas une image")
+  const p = coverOf(id)
+  if (existsSync(p) && readFileSync(p).equals(buf) && entry.cover) return send(res, 200, { ok: true, cover: entry.cover })
+  writeAtomic(p, buf)
+  // nouvelle version : les appareils qui avaient l'ancienne la retéléchargent
+  touchCatalog({ ...entry, cover: Date.now() })
+  saveCatalog()
+  send(res, 200, { ok: true, cover: catalog.books[id].cover, catalogRev: catalog.rev })
+}
+
+function handleGetCover(req, res, user, id) {
+  if (!bookFor(user, id)) return send(res, 404, 'Livre inconnu')
+  const p = coverOf(id)
+  if (!existsSync(p)) return send(res, 404, 'Pas de couverture')
+  const buf = readFileSync(p)
+  res.writeHead(200, { 'Content-Type': imageType(buf) ?? 'application/octet-stream', 'Content-Length': buf.length, 'Cache-Control': 'private, max-age=86400' })
+  res.end(req.method === 'HEAD' ? undefined : buf)
+}
+
 // ------------------------------------------------------------------ audio
 // L'appli envoie le texte découpé en phrases ; le générateur (conteneur « audio ») produit
 // un fichier par chapitre et le minutage de chaque phrase.
@@ -581,6 +688,15 @@ const server = createServer(async (req, res) => {
     if (path === '/api/codes' && req.method === 'POST') return await handleNewCode(req, res, user)
     const c = path.match(/^\/api\/catalog\/([0-9a-f]{16})$/)
     if (c && (req.method === 'POST' || req.method === 'DELETE')) return await handleCatalogChange(req, res, user, c[1])
+    const mc = path.match(/^\/api\/(meta|covers)\/([0-9a-f]{16})$/)
+    if (mc && mc[1] === 'meta') {
+      if (req.method === 'GET') return handleGetMeta(res, user, mc[2])
+      if (req.method === 'PUT') return await handlePutMeta(req, res, user, mc[2])
+    }
+    if (mc && mc[1] === 'covers') {
+      if (req.method === 'GET' || req.method === 'HEAD') return handleGetCover(req, res, user, mc[2])
+      if (req.method === 'PUT') return await handlePutCover(req, res, user, mc[2])
+    }
     if (path === '/api/previews' && req.method === 'GET') return send(res, 200, previewList())
     const pv = path.match(/^\/api\/previews\/([a-z]{2,20})\.m4a$/)
     if (pv && (req.method === 'GET' || req.method === 'HEAD')) return handlePreviewFile(req, res, pv[1])
