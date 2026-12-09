@@ -1,3 +1,4 @@
+import { Icon } from '../ui/Icon'
 import { useEffect, useState } from 'preact/hooks'
 import { db } from '../db'
 import { formatSize } from '../audio/offline'
@@ -114,8 +115,8 @@ export function SettingsSheet(props: { settings: ReaderSettings; onChange: (s: R
               {l}
             </button>
           ))}
-          <button class="sheet-close" onClick={props.onClose}>
-            ✕
+          <button class="sheet-close" onClick={props.onClose} aria-label="Fermer">
+            <Icon name="x" />
           </button>
         </div>
 

@@ -1,3 +1,4 @@
+import { Icon } from '../ui/Icon'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { KV, type AudioUnitTiming } from '../db'
 import { extractBook } from './extract'
@@ -280,7 +281,7 @@ export function Listen(p: Props) {
                           if (has) playPreview(v.id)
                         }}
                       >
-                        {has && <span class="voice-play" aria-hidden="true">{previewing === v.id ? '■' : '▶'}</span>}
+                        {has && <span class="voice-play" aria-hidden="true"><Icon name={previewing === v.id ? 'stop' : 'play'} /></span>}
                         {v.name}
                         {v.group === 'top' && <small> recommandée</small>}
                       </button>
@@ -348,7 +349,13 @@ export function Listen(p: Props) {
                 </div>
                 <div class="modal-actions">
                   <button class="btn-primary" disabled={!startReady} onClick={listen}>
-                    {startReady ? '▶ Écouter depuis ici' : 'Premier chapitre en préparation…'}
+                    {startReady ? (
+                      <>
+                        <Icon name="play" /> Écouter depuis ici
+                      </>
+                    ) : (
+                      'Premier chapitre en préparation…'
+                    )}
                   </button>
                   {vs.state === 'error' && <button onClick={generate}>Relancer la génération</button>}
                   <button onClick={p.onCloseSheet}>Fermer</button>
@@ -362,13 +369,13 @@ export function Listen(p: Props) {
       {ns && (
         <div class="listen-bar">
           <button class="icon" title="Phrase précédente" onClick={() => narr.current?.step(-1)}>
-            ⏮
+            <Icon name="skip-back" />
           </button>
           <button class="icon play" title={ns.playing ? 'Pause' : 'Lecture'} onClick={() => narr.current?.toggle()}>
-            {ns.playing ? '⏸' : '▶'}
+            <Icon name={ns.playing ? 'pause' : 'play'} />
           </button>
           <button class="icon" title="Phrase suivante" onClick={() => narr.current?.step(1)}>
-            ⏭
+            <Icon name="skip-forward" />
           </button>
           <button
             class="rate"
@@ -382,7 +389,7 @@ export function Listen(p: Props) {
           </button>
           {ns.waiting && <span class="small listen-wait">{ns.waiting}</span>}
           <button class="icon" title="Arrêter l'écoute" onClick={stop}>
-            ✕
+            <Icon name="stop" />
           </button>
         </div>
       )}

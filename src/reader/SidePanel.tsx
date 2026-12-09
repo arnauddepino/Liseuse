@@ -1,3 +1,4 @@
+import { Icon } from '../ui/Icon'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { View } from '../foliate/view.js'
 import type { AnnotationRecord } from '../db'
@@ -156,7 +157,7 @@ function Notes(props: {
       </div>
       {list.length === 0 ? (
         <p class="muted pad">
-          Rien pour l'instant. Sélectionne du texte pour surligner, ou touche ☆ pour poser un signet.
+          Rien pour l'instant. Sélectionne du texte pour surligner, ou touche <Icon name="bookmark-simple" /> pour poser un signet.
         </p>
       ) : (
         list.map((a) => (

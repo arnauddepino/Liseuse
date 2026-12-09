@@ -1,3 +1,4 @@
+import { Icon } from '../ui/Icon'
 import { useEffect, useState } from 'preact/hooks'
 import qrcode from 'qrcode-generator'
 import {
@@ -182,10 +183,10 @@ export const since = (t: number) => {
 /** Petit bouton d'état dans l'en-tête de la bibliothèque. */
 export function SyncBadge({ onClick }: { onClick: () => void }) {
   const s = useSyncStatus()
-  const label = !s.configured ? 'Synchro' : s.running ? 'Synchro…' : s.error ? 'Synchro ⚠' : 'Synchro ✓'
+  const icon = !s.configured ? null : s.running ? 'arrows-clockwise' : s.error ? 'cloud-warning' : 'cloud-check'
   return (
     <button class={`sync-badge ${s.error && s.configured ? 'warn' : ''}`} onClick={onClick} title={s.error ?? ''}>
-      {label}
+      {icon && <Icon name={icon} class={s.running ? 'spin' : ''} />} Synchro
     </button>
   )
 }
@@ -272,7 +273,11 @@ export function SyncDialog({ onClose, justConnected }: { onClose: () => void; ju
             {s.running
               ? s.detail ?? 'Synchronisation en cours…'
               : s.error
-                ? `⚠ ${s.error}`
+                ? (
+                    <>
+                      <Icon name="warning" /> {s.error}
+                    </>
+                  )
                 : `Dernière synchronisation : ${since(s.lastSyncAt)}`}
           </div>
         )}

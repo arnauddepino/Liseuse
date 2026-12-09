@@ -1,3 +1,4 @@
+import { Icon } from '../ui/Icon'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Books, type BookRecord } from '../db'
 import { importBook } from './importBook'
@@ -229,7 +230,7 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
           </select>
           <SyncBadge onClick={() => setSyncOpen(true)} />
           <button class="btn-primary" onClick={() => input.current?.click()}>
-            + Importer
+            <Icon name="plus" /> Importer
           </button>
           <input
             ref={input}

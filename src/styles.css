@@ -131,8 +131,8 @@ input, select, textarea { font: inherit; color: inherit; }
 .chrome-title { flex: 1; min-width: 0; padding: 0 6px; }
 .chrome-title div { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chrome-title small { opacity: 0.6; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.icon { width: 44px; height: 44px; border-radius: 50%; font-size: 24px; display: grid; place-items: center; flex: none; }
-.icon.small { width: 38px; height: 38px; font-size: 16px; }
+.icon { width: 44px; height: 44px; border-radius: 50%; font-size: 22px; display: grid; place-items: center; flex: none; }
+.icon.small { width: 38px; height: 38px; font-size: 19px; }
 .icon.on { color: #c0392b; }
 .icon:active, .chrome-actions button:active { background: color-mix(in srgb, var(--book-fg) 10%, transparent); }
 .chrome-bottom { bottom: 0; padding: 8px max(10px, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 8px) max(10px, env(safe-area-inset-left)); }
@@ -298,3 +298,12 @@ input, select, textarea { font: inherit; color: inherit; }
 .pdf-keep { display: flex; align-items: center; gap: 8px; }
 .pdf-keep input { width: 20px; height: 20px; accent-color: var(--accent); }
 .pdf-error { flex: 1; display: grid; place-content: center; gap: 16px; padding: 24px; text-align: center; }
+
+/* Icônes Phosphor Bold (src/ui/Icon.tsx) */
+.ico { display: inline-block; vertical-align: -0.14em; flex: none; }
+.icon .ico { vertical-align: 0; }
+.chrome-actions button, .btn-primary, .sync-badge, .sheet-close { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.chrome-actions button .ico { font-size: 18px; }
+.spin { animation: spin 1.1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
