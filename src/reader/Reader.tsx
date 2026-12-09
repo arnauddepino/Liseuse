@@ -7,7 +7,7 @@ import * as CFI from '../foliate/epubcfi.js'
 import { Listen } from '../audio/Listen'
 import { getCatalog, getStatus, onStatus, syncNow } from '../sync'
 import { PdfPane } from './PdfPane'
-import { enterImmersive } from '../immersive'
+import { enterImmersive, getSafe, onSafe } from '../immersive'
 import { cfiForPage, pageAt, pageLabels, pageSpan } from './pdfPages'
 import {
   HIGHLIGHT_COLORS,
@@ -75,6 +75,9 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const [coverUrl, setCoverUrl] = useState<string | null>(null)
   // livre converti depuis un PDF : l'original s'affiche page par page
   const [hasOriginal, setHasOriginal] = useState(false)
+  // hauteur de la bande de l'appareil photo (plein écran) : la ligne d'information s'y place
+  const [band, setBand] = useState(getSafe().top)
+  useEffect(() => onSafe((s) => setBand(s.top)), [])
   const [pdfOpen, setPdfOpen] = useState<{ start: number; labels: Map<number, string> } | null>(null)
   // phrase en cours de lecture à voix haute (surlignée, les pages la suivent)
   const ttsCfi = useRef<string | null>(null)
@@ -785,7 +788,14 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   }, [settings?.keepAwake])
 
   useEffect(() => {
-    const onResize = () => settingsRef.current && applySettings(settingsRef.current)
+    // seule la largeur compte pour la mise en page : une barre système qui apparaît un instant
+    // (hauteur) ne doit pas faire recalculer les pages
+    let width = window.innerWidth
+    const onResize = () => {
+      if (window.innerWidth === width) return
+      width = window.innerWidth
+      if (settingsRef.current) applySettings(settingsRef.current)
+    }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [applySettings])
@@ -827,7 +837,10 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
 
       {s && (
         <>
-          <div class="info top" style={{ height: `${s.marginV}px` }}>
+          <div
+            class={`info top ${band >= 20 ? 'in-band' : ''}`}
+            style={{ height: `${band >= 20 ? band : s.marginV}px` }}
+          >
             <span class="info-l">{s.showChapter ? loc?.tocLabel : ''}</span>
             <span class="info-r">
               {s.showClock && clock.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
