@@ -6,6 +6,7 @@ import { isbnFrom } from '../meta.ts'
 import { buildBook, type Chapter, type MarkPlace, type PdfMark, type PdfPage } from './layout.ts'
 import { buildEpub } from './epub.ts'
 import { bnfUrl, fromFileName, isbnInText, parseBnfRecord, type Identity } from './identify.ts'
+import { loadPdfjs } from './pdfjs.ts'
 
 export interface PdfConversion {
   epub: File
@@ -13,14 +14,9 @@ export interface PdfConversion {
   identity: Identity
   chapters: Chapter[]
   marks: MarkPlace[]
+  pageLabels: string[] // numéro imprimé de chaque page du PDF
 }
 
-async function loadPdfjs() {
-  const pdfjs = await import('pdfjs-dist')
-  const { default: workerSrc } = await import('pdfjs-dist/build/pdf.worker.min.mjs?url')
-  pdfjs.GlobalWorkerOptions.workerSrc = workerSrc
-  return pdfjs
-}
 
 // caractères de contrôle et de remplacement : bruit de reconnaissance de caractères, interdits en XML
 const NOISE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f�￾￿]/g
@@ -139,7 +135,7 @@ export async function convertPdf(file: File, onStep?: (s: string) => void): Prom
       publisher: identity.publisher,
       date: identity.date,
       subjects: identity.subjects,
-    })
+    }, book.pageLabels)
     const name = `${identity.title.replace(/[\\/:*?"<>|]/g, ' ').slice(0, 80).trim() || 'livre'}.epub`
     const epub = new File([epubBytes as BlobPart], name, { type: 'application/epub+zip' })
 
@@ -158,7 +154,7 @@ export async function convertPdf(file: File, onStep?: (s: string) => void): Prom
     } catch {
       cover = null
     }
-    return { epub, cover, identity, chapters: book.chapters, marks: book.marks }
+    return { epub, cover, identity, chapters: book.chapters, marks: book.marks, pageLabels: book.pageLabels }
   } finally {
     await task.destroy()
   }

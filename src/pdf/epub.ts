@@ -23,8 +23,31 @@ export const chapterFile = (i: number) => `c${String(i + 1).padStart(3, '0')}.xh
 /** Identifiant d'un paragraphe dans son chapitre (pour retrouver les surlignages). */
 export const blockId = (b: number) => `b${b + 1}`
 
-function chapterXhtml(ch: Chapter, lang: string) {
-  const body = ch.blocks.map((b, i) => (b.kind === 'h' ? `<h2 id="${blockId(i)}">${esc(clean(b.text))}</h2>` : `<p id="${blockId(i)}">${esc(clean(b.text))}</p>`)).join('\n')
+/**
+ * Pages du PDF d'origine d'un paragraphe, en attribut (sans toucher au texte, donc sans changer
+ * les positions des surlignages) : « rang:index:numéro imprimé », séparés par des espaces.
+ */
+export const pagesAttr = (pages: [number, number][], labels: string[]) => pages.map(([o, p]) => `${o}:${p}:${labels[p] ?? p + 1}`).join(' ')
+
+/** Lit l'attribut data-pages : [rang, index de page, numéro imprimé][]. */
+export function parsePages(attr: string | null | undefined): [number, number, string][] {
+  return (attr ?? '')
+    .split(' ')
+    .filter(Boolean)
+    .map((x) => {
+      const [o, p, label] = x.split(':')
+      return [Number(o), Number(p), label ?? String(Number(p) + 1)] as [number, number, string]
+    })
+}
+
+function chapterXhtml(ch: Chapter, lang: string, labels: string[]) {
+  const body = ch.blocks
+    .map((b, i) => {
+      const tag = b.kind === 'h' ? 'h2' : 'p'
+      const pages = b.pages?.length ? ` data-pages="${pagesAttr(b.pages, labels)}"` : ''
+      return `<${tag} id="${blockId(i)}"${pages}>${esc(clean(b.text))}</${tag}>`
+    })
+    .join('\n')
   return `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${lang}" xml:lang="${lang}">
@@ -36,7 +59,7 @@ ${body}
 `
 }
 
-export function buildEpub(chapters: Chapter[], info: EpubInfo): Uint8Array {
+export function buildEpub(chapters: Chapter[], info: EpubInfo, pageLabels: string[] = []): Uint8Array {
   const lang = info.language || 'fr'
   const files: Record<string, [Uint8Array, { level: 0 | 6 }]> = {}
   const add = (path: string, text: string, level: 0 | 6 = 6) => (files[path] = [strToU8(text), { level }])
@@ -98,7 +121,7 @@ ${chapters.map((c, i) => `<li><a href="${chapterFile(i)}">${esc(clean(c.title))}
 `,
   )
   add('OEBPS/style.css', 'p { text-indent: 1.2em; margin: 0 0 0.3em; text-align: justify; }\nh2 { text-align: center; margin: 1.5em 0 1em; }\n')
-  chapters.forEach((c, i) => add(`OEBPS/${chapterFile(i)}`, chapterXhtml(c, lang)))
+  chapters.forEach((c, i) => add(`OEBPS/${chapterFile(i)}`, chapterXhtml(c, lang, pageLabels)))
   // date fixe : sans elle, deux conversions du même PDF donneraient deux fichiers différents
   return zipSync(files, { mtime: new Date('2000-01-01T00:00:00Z') })
 }

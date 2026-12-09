@@ -56,6 +56,7 @@ export interface CatalogEntry {
   mine: boolean
   meta?: Omit<BookMeta, 'description'> // absente tant qu'aucun appareil ne l'a envoyée
   cover?: number // version de la couverture sur le serveur ; 0 : le livre n'en a pas
+  original?: { format: 'pdf'; size: number } // PDF d'origine gardé sur le serveur
 }
 export interface Me {
   id: string
@@ -256,6 +257,7 @@ async function syncOnce() {
       if (merged.deleted) {
         await d.delete('files', merged.id)
         await d.delete('covers', merged.id)
+        await d.delete('originals', merged.id)
         for (const k of await d.getAllKeys('audio', IDBKeyRange.bound(`${merged.id}/`, `${merged.id}/\uffff`))) await d.delete('audio', k)
       }
     }
@@ -303,7 +305,11 @@ async function syncOnce() {
       }
     }
 
-    // 4. Fiche et couverture des livres présents ici, pour ceux que le serveur n'a pas encore
+    // 4. PDF d'origine importés ici : envoyés au serveur, puis retirés de l'appareil sauf s'ils
+    // sont gardés hors ligne (chargés à la demande sinon)
+    await sendOriginals(cfg)
+
+    // 5. Fiche et couverture des livres présents ici, pour ceux que le serveur n'a pas encore
     // (livres ajoutés avant cette version, ou par un appareil qui n'a pas pu les envoyer).
     if (await publishMissingInfo(cfg)) again = true
 
@@ -315,6 +321,76 @@ async function syncOnce() {
   } catch (e) {
     setStatus({ running: false, detail: null, error: errorText(e) })
   }
+}
+
+// ------------------------------------------------------------------ PDF d'origine
+
+const keptKey = 'originalsKept' // livres dont le PDF reste sur cet appareil (réglage propre à l'appareil)
+export const keptOriginals = async () => new Set(await KV.get<string[]>(keptKey, []))
+
+async function sendOriginals(cfg: SyncConfig) {
+  const d = await db()
+  const local = (await d.getAllKeys('originals')).map(String)
+  if (!local.length) return
+  const catalog = new Map((await getCatalog()).books.map((e) => [e.id, e]))
+  const kept = await keptOriginals()
+  for (const id of local) {
+    const blob = await d.get('originals', id)
+    const entry = catalog.get(id)
+    if (!blob || !entry) continue // livre pas encore connu du serveur : au prochain passage
+    try {
+      if (entry.original?.size !== blob.size) {
+        setStatus({ detail: `Envoi du PDF : ${entry.title}` })
+        await api(cfg, `/api/originals/${id}`, { method: 'PUT', body: blob })
+        again = true // le catalogue a changé : on le recharge
+      }
+      // le serveur l'a : la copie de l'appareil n'est gardée que si on l'a demandé
+      if (!kept.has(id)) await d.delete('originals', id)
+    } catch {
+      // réessayé à la prochaine synchronisation ; la copie reste sur l'appareil en attendant
+    }
+  }
+}
+
+/** PDF d'origine d'un livre : copie de l'appareil, sinon lecture à la demande sur le serveur. */
+export async function originalSource(id: string): Promise<{ blob: Blob } | { url: string; headers: Record<string, string> } | null> {
+  const blob = await (await db()).get('originals', id)
+  if (blob) return { blob }
+  const cfg = await getConfig()
+  if (!cfg) return null
+  return { url: `${cfg.url}/api/originals/${id}`, headers: { Authorization: `Bearer ${cfg.secret}` } }
+}
+
+/** Garder (ou non) le PDF d'origine sur cet appareil, pour le lire hors ligne. */
+export async function keepOriginal(id: string, keep: boolean, onProgress?: (done: number, total: number) => void) {
+  const d = await db()
+  const kept = await keptOriginals()
+  if (keep) {
+    if (!(await d.get('originals', id))) {
+      const r = await apiNow(`/api/originals/${id}`)
+      const total = Number(r.headers.get('content-length')) || 0
+      const reader = r.body?.getReader()
+      const parts: BlobPart[] = []
+      let done = 0
+      if (reader)
+        for (;;) {
+          const { value, done: end } = await reader.read()
+          if (end) break
+          parts.push(value)
+          done += value.length
+          onProgress?.(done, total)
+        }
+      const blob = reader ? new Blob(parts, { type: 'application/pdf' }) : await r.blob()
+      await d.put('originals', blob, id)
+    }
+    kept.add(id)
+  } else {
+    kept.delete(id)
+    // on ne retire la copie que si le serveur l'a bien
+    const entry = (await getCatalog()).books.find((e) => e.id === id)
+    if (entry?.original) await d.delete('originals', id)
+  }
+  await KV.set(keptKey, [...kept])
 }
 
 // ------------------------------------------------------------------ fiche et couverture

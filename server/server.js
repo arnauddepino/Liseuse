@@ -34,11 +34,13 @@ const FILES_DIR = join(DATA_DIR, 'files')
 const AUDIO_DIR = join(DATA_DIR, 'audio')
 const PREVIEW_DIR = join(DATA_DIR, 'previews') // extraits de voix, écrits par le générateur
 const COVERS_DIR = join(DATA_DIR, 'covers') // une image par livre, envoyée par un appareil qui a le fichier
+const ORIGINALS_DIR = join(DATA_DIR, 'originals') // PDF d'origine des livres convertis à l'import
 const MAX_COVER = 5 * 1024 * 1024
 const VOICE_RE = /^[a-z]{2,20}$/
 mkdirSync(FILES_DIR, { recursive: true })
 mkdirSync(AUDIO_DIR, { recursive: true })
 mkdirSync(COVERS_DIR, { recursive: true })
+mkdirSync(ORIGINALS_DIR, { recursive: true })
 
 // ------------------------------------------------------------------ données
 // Plusieurs lecteurs (la famille), chacun avec sa clé :
@@ -79,6 +81,7 @@ const saveUsers = () => writeJsonAtomic(USERS_FILE, users)
 /**
  * meta : fiche du livre (ISBN, sujets, éditeur…), absente tant qu'aucun appareil ne l'a envoyée.
  * cover : version de la couverture (date d'envoi) ; 0 si le livre n'en a pas.
+ * original : PDF d'origine conservé ({ format, size }), pour les livres convertis à l'import.
  * @type {{ rev: number, books: Record<string, {rev:number, id:string, title:string, author:string, format:string, size:number, addedAt:number, owner:string, shared:boolean, deleted?:boolean, meta?:object, cover?:number}> }}
  */
 let catalog = { rev: 0, books: {} }
@@ -134,6 +137,7 @@ const userName = (uid) => (uid === ADMIN.id ? ADMIN.name : (users.users.find((u)
 
 const fileOf = (id) => join(FILES_DIR, id)
 const coverOf = (id) => join(COVERS_DIR, id)
+const originalOf = (id) => join(ORIGINALS_DIR, id)
 const listFiles = () => readdirSync(FILES_DIR).filter((f) => ID_RE.test(f))
 
 const validBook = (r) => r && typeof r === 'object' && typeof r.id === 'string' && ID_RE.test(r.id) && typeof r.updatedAt === 'number'
@@ -181,6 +185,7 @@ function purgeBook(id) {
   }
   if (existsSync(fileOf(id))) rmSync(fileOf(id))
   rmSync(coverOf(id), { force: true })
+  rmSync(originalOf(id), { force: true })
   rmSync(join(AUDIO_DIR, id), { recursive: true, force: true })
   const e = catalog.books[id]
   if (e) touchCatalog({ ...e, deleted: true })
@@ -217,7 +222,9 @@ function cors(req, res) {
   if (origin && ORIGINS.includes(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin)
     res.setHeader('Vary', 'Origin')
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Range')
+    // lecture du PDF d'origine par morceaux : l'appli doit voir la taille et les plages reçues
+    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, Content-Length')
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, DELETE, OPTIONS')
     res.setHeader('Access-Control-Max-Age', '86400')
   }
@@ -273,6 +280,7 @@ async function handleSync(req, res, user) {
       // livre privé retiré par la seule personne qui l'avait : on libère la place
       if (existsSync(fileOf(b.id))) rmSync(fileOf(b.id))
       rmSync(coverOf(b.id), { force: true })
+      rmSync(originalOf(b.id), { force: true })
       rmSync(join(AUDIO_DIR, b.id), { recursive: true, force: true })
       touchCatalog({ ...entry, deleted: true })
       catalogChanged = true
@@ -569,6 +577,71 @@ function handleGetCover(req, res, user, id) {
   res.end(req.method === 'HEAD' ? undefined : buf)
 }
 
+// ------------------------------------------------------------------ PDF d'origine
+// Un PDF importé est converti en EPUB (le livre) ; l'original est gardé ici pour être affiché
+// page par page. Les appareils le lisent à la demande, par plages d'octets (Range) : seules les
+// pages affichées sont chargées.
+
+async function handlePutOriginal(req, res, user, id) {
+  const entry = bookFor(user, id)
+  if (!entry) return send(res, 404, 'Livre inconnu')
+  const tmp = `${originalOf(id)}.upload`
+  const out = createWriteStream(tmp)
+  let size = 0
+  let head = Buffer.alloc(0)
+  let failed = false
+  const fail = (status, msg) => {
+    if (failed) return
+    failed = true
+    out.destroy()
+    rmSync(tmp, { force: true })
+    send(res, status, msg)
+  }
+  req.on('data', (c) => {
+    size += c.length
+    if (head.length < 5) head = Buffer.concat([head, c]).subarray(0, 5)
+    if (size > MAX_FILE) {
+      fail(413, 'Fichier trop volumineux')
+      req.destroy()
+    }
+  })
+  req.pipe(out)
+  out.on('finish', () => {
+    if (failed) return
+    if (head.toString('latin1') !== '%PDF-') return fail(400, "Ce n'est pas un PDF")
+    renameSync(tmp, originalOf(id))
+    touchCatalog({ ...catalog.books[id], original: { format: 'pdf', size } })
+    saveCatalog()
+    send(res, 200, { ok: true, catalogRev: catalog.rev })
+  })
+  out.on('error', () => fail(500, 'Écriture impossible'))
+  req.on('error', () => fail(400, 'Envoi interrompu'))
+}
+
+function handleGetOriginal(req, res, user, id) {
+  if (!bookFor(user, id)) return send(res, 404, 'Livre inconnu')
+  const p = originalOf(id)
+  if (!existsSync(p)) return send(res, 404, 'PDF absent')
+  const total = statSync(p).size
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
+  const headers = { 'Content-Type': 'application/pdf', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=86400' }
+  if (!range || (range[1] === '' && range[2] === '')) {
+    res.writeHead(200, { ...headers, 'Content-Length': total })
+    if (req.method === 'HEAD') return res.end()
+    return createReadStream(p).pipe(res)
+  }
+  // « bytes=début-fin », « bytes=début- » ou « bytes=-n » (les n derniers octets)
+  let start = range[1] === '' ? Math.max(0, total - Number(range[2])) : Number(range[1])
+  let end = range[1] === '' || range[2] === '' ? total - 1 : Math.min(Number(range[2]), total - 1)
+  if (start > end || start >= total) {
+    res.writeHead(416, { 'Content-Range': `bytes */${total}` })
+    return res.end()
+  }
+  res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${total}`, 'Content-Length': end - start + 1 })
+  if (req.method === 'HEAD') return res.end()
+  createReadStream(p, { start, end }).pipe(res)
+}
+
 // ------------------------------------------------------------------ audio
 // L'appli envoie le texte découpé en phrases ; le générateur (conteneur « audio ») produit
 // un fichier par chapitre et le minutage de chaque phrase.
@@ -688,7 +761,11 @@ const server = createServer(async (req, res) => {
     if (path === '/api/codes' && req.method === 'POST') return await handleNewCode(req, res, user)
     const c = path.match(/^\/api\/catalog\/([0-9a-f]{16})$/)
     if (c && (req.method === 'POST' || req.method === 'DELETE')) return await handleCatalogChange(req, res, user, c[1])
-    const mc = path.match(/^\/api\/(meta|covers)\/([0-9a-f]{16})$/)
+    const mc = path.match(/^\/api\/(meta|covers|originals)\/([0-9a-f]{16})$/)
+    if (mc && mc[1] === 'originals') {
+      if (req.method === 'GET' || req.method === 'HEAD') return handleGetOriginal(req, res, user, mc[2])
+      if (req.method === 'PUT') return await handlePutOriginal(req, res, user, mc[2])
+    }
     if (mc && mc[1] === 'meta') {
       if (req.method === 'GET') return handleGetMeta(res, user, mc[2])
       if (req.method === 'PUT') return await handlePutMeta(req, res, user, mc[2])

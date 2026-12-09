@@ -277,3 +277,17 @@ input, select, textarea { font: inherit; color: inherit; }
 .code-entry { display: flex; flex-direction: column; gap: 8px; }
 .code-entry input { font: 600 22px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; text-align: center; }
 .link-button { background: none; padding: 4px 0; text-decoration: underline; opacity: 0.7; font-size: 13px; align-self: flex-start; }
+
+/* Page d'origine (PDF) */
+.pdf-pane { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: var(--book-bg); color: var(--book-fg); }
+.pdf-bar { display: flex; align-items: center; gap: 4px; padding: calc(env(safe-area-inset-top) + 4px) 8px 4px; border-bottom: 1px solid color-mix(in srgb, var(--book-fg) 12%, transparent); }
+.pdf-title { flex: 1; min-width: 0; line-height: 1.2; }
+.pdf-title div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.pdf-title small { opacity: 0.7; }
+.pdf-scroll { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 8px 0; background: color-mix(in srgb, var(--book-fg) 18%, var(--book-bg)); }
+.pdf-page { margin: 0 auto 8px; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
+.pdf-page canvas { display: block; width: 100%; height: 100%; }
+.pdf-foot { padding: 6px 12px calc(env(safe-area-inset-bottom) + 6px); border-top: 1px solid color-mix(in srgb, var(--book-fg) 12%, transparent); font-size: 14px; }
+.pdf-keep { display: flex; align-items: center; gap: 8px; }
+.pdf-keep input { width: 20px; height: 20px; accent-color: var(--accent); }
+.pdf-error { flex: 1; display: grid; place-content: center; gap: 16px; padding: 24px; text-align: center; }

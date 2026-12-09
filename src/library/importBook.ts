@@ -76,7 +76,7 @@ export async function importBook(file: File, shared = true, onStep?: (step: stri
 // Un PDF est converti en EPUB à l'import : texte remis en livre (paragraphes, chapitres du
 // sommaire, sans en-têtes ni numéros de page). Il se lit, se surligne, s'écoute et se
 // synchronise ensuite comme n'importe quel EPUB. Les surlignages faits dans le PDF avec un autre
-// lecteur sont repris.
+// lecteur sont repris. Le PDF d'origine est gardé (serveur) pour l'affichage page par page.
 
 async function importPdf(file: File, shared: boolean, onStep?: (step: string) => void): Promise<string> {
   const { convertPdf } = await import('../pdf/convert')
@@ -86,6 +86,12 @@ async function importPdf(file: File, shared: boolean, onStep?: (step: string) =>
   const d = await db()
   // l'EPUB produit n'a pas d'image : la couverture est la première page du PDF
   if (conv.cover && !(await d.count('covers', id))) await d.put('covers', conv.cover, id)
+  // l'original reste sur l'appareil jusqu'à son envoi au serveur (voir sync.ts)
+  const rec = await Books.get(id)
+  if (rec && !rec.original) {
+    await d.put('originals', file, id)
+    await Books.put({ ...rec, original: { format: 'pdf', size: file.size }, updatedAt: Date.now() })
+  }
   if (conv.marks.length) {
     onStep?.('Reprise des surlignages')
     await addPdfHighlights(id, conv)
@@ -108,6 +114,20 @@ function colorName(rgb?: [number, number, number]): string {
   if (h < 165) return 'green'
   if (h < 255) return 'blue'
   return 'purple'
+}
+
+/** Pages d'une citation reprise du PDF : « 70 », ou « 70-71 » si elle chevauche deux pages. */
+function pageSpanOf(conv: import('../pdf/convert').PdfConversion, m: import('../pdf/layout.ts').MarkPlace) {
+  const at = (block: number, offset: number) => {
+    const pages = conv.chapters[m.chapter]?.blocks[block]?.pages ?? []
+    let found = pages[0]?.[1]
+    for (const [o, p] of pages) if (o <= offset) found = p
+    return found
+  }
+  const a = at(m.start.block, m.start.offset)
+  const b = at(m.end.block, Math.max(0, m.end.offset - 1))
+  if (a === undefined) return undefined
+  return b !== undefined && b > a ? `${conv.pageLabels[a]}-${conv.pageLabels[b]}` : conv.pageLabels[a]
 }
 
 async function addPdfHighlights(bookId: string, conv: import('../pdf/convert').PdfConversion) {
@@ -144,6 +164,7 @@ async function addPdfHighlights(bookId: string, conv: import('../pdf/convert').P
       style: 'highlight',
       note: m.mark.note ?? '',
       chapter: conv.chapters[m.chapter]?.title ?? '',
+      page: pageSpanOf(conv, m),
       progress: m.progress,
       createdAt: m.mark.date ?? now,
       updatedAt: now,

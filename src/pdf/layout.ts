@@ -26,6 +26,8 @@ export interface PdfMark {
 export interface Block {
   kind: 'p' | 'h'
   text: string
+  /** Pages du PDF dans ce paragraphe : [rang du caractère où la page commence, index de la page]. */
+  pages: [number, number][]
 }
 
 export interface Chapter {
@@ -41,6 +43,7 @@ export interface MarkPlace {
   end: { block: number; offset: number } // fin exclue
   text: string
   progress: number // 0..1, position dans le livre
+  page: number // index de la page du PDF où commence le passage
 }
 
 interface Line {
@@ -147,6 +150,29 @@ export function buildBook(pages: PdfPage[], starts: { page: number; title: strin
     return edge && (/^[#ivxlc\s.\-–]*$/.test(n) || (edgeCount.get(n) ?? 0) >= 3)
   }
 
+  // Numéros de page imprimés (pied ou tête de page) : « p. 55 » ne correspond pas à la 55e page
+  // du fichier (couverture, pages de garde). Les pages sans numéro le déduisent de leurs voisines.
+  const printed: (number | undefined)[] = lines.map((ls) => {
+    for (const l of [ls[0], ls[ls.length - 1]]) {
+      const m = l && /^\s*[-–]?\s*(\d{1,4})\s*[-–]?\s*$/.exec(l.text)
+      if (m) return Number(m[1])
+    }
+    // titre courant suivi ou précédé du numéro (« 72 LA VOLONTÉ DE CHANGER »)
+    for (const l of [ls[0], ls[ls.length - 1]]) {
+      const m = l && /^\s*(\d{1,4})\s+\D|\D\s+(\d{1,4})\s*$/.exec(l.text)
+      if (m && (edgeCount.get(normalizeRunning(l.text)) ?? 0) >= 3) return Number(m[1] ?? m[2])
+    }
+    return undefined
+  })
+  const shift = mode(printed.map((n, p) => (n === undefined ? NaN : n - (p + 1))).filter((d) => !Number.isNaN(d)))
+  const agree = printed.filter((n, p) => n !== undefined && n - (p + 1) === shift).length
+  const pageLabels = pages.map((_, p) => {
+    if (printed[p] !== undefined && printed[p]! - (p + 1) === shift) return String(printed[p])
+    // numéro déduit, seulement si la numérotation est régulière et que la page en a un
+    const n = p + 1 + shift
+    return agree >= 3 && n >= 1 ? String(n) : String(p + 1)
+  })
+
   // Marges par page (pages paires et impaires diffèrent souvent)
   const margins = lines.map((ls) => {
     const bodyLines = ls.filter((l) => Math.abs(l.h - body) <= body * 0.2)
@@ -195,7 +221,15 @@ export function buildBook(pages: PdfPage[], starts: { page: number; title: strin
         s.pop()
       }
       if (t) {
-        ch.blocks.push({ kind, text: t })
+        // pages du PDF traversées par ce paragraphe
+        const pagesIn: [number, number][] = []
+        s.forEach((k, o) => {
+          if (k < 0) return
+          const pg = Math.floor(k / 1e7)
+          if (!pagesIn.length || pagesIn[pagesIn.length - 1][1] !== pg) pagesIn.push([o, pg])
+        })
+        if (pagesIn.length) pagesIn[0][0] = 0
+        ch.blocks.push({ kind, text: t, pages: pagesIn })
         ch.src.push(s)
       }
       text = ''
@@ -232,10 +266,14 @@ export function buildBook(pages: PdfPage[], starts: { page: number; title: strin
           // ses lignes et reste un seul paragraphe
           // en haut d'une nouvelle page, on compare à l'alignement du paragraphe en cours (une
           // citation en retrait qui continue garde son retrait) ou, à défaut, à la marge
-          const ref = prev.page === l.page ? prev.x0 : paraLines >= 2 ? paraX : m.left
+          // (les pages paires et impaires n'ont souvent pas la même marge : on raisonne en retrait
+          // par rapport à la marge de chaque page)
+          const pm0 = margins[prev.page].left
+          const quoteIndent = paraLines >= 2 && paraX > pm0 + body * 0.8 ? paraX - pm0 : 0
+          const ref = prev.page === l.page ? prev.x0 : m.left + quoteIndent
           const indented = l.x0 > ref + body * 0.8 && l.x0 > m.left + body * 0.8
           // fin d'une citation en retrait : retour à la marge après plusieurs lignes en retrait
-          const outdented = paraLines >= 2 && paraX > m.left + body * 0.8 && l.x0 < paraX - body * 0.8
+          const outdented = prev.page === l.page && paraLines >= 2 && paraX > m.left + body * 0.8 && l.x0 < paraX - body * 0.8
           const prevShort = pm.right - prev.x1 > body * 2.5
           const bigGap = prev.page === l.page && prev.y - l.y > m.gap * 1.7
           if (indented || outdented || bigGap || (prevShort && /[.!?»:…"”)]\s*$/.test(prev.text))) newPara = true
@@ -324,6 +362,7 @@ export function buildBook(pages: PdfPage[], starts: { page: number; title: strin
       end: { block: last.block, offset: eo },
       text: '',
       progress: total ? (before[blockIndex(first.chapter, first.block)] + so) / total : 0,
+      page: mark.page,
     })
   }
   places.sort((a, b) => a.progress - b.progress)
@@ -355,5 +394,5 @@ export function buildBook(pages: PdfPage[], starts: { page: number; title: strin
     pl.text = parts.join('\n').trim()
   }
 
-  return { chapters: chapters.map(({ title, blocks }) => ({ title, blocks })), marks: merged }
+  return { chapters: chapters.map(({ title, blocks }) => ({ title, blocks })), marks: merged, pageLabels }
 }
