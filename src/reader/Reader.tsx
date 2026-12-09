@@ -1,3 +1,5 @@
+import { useBackClose } from '../ui/backstack'
+import { Icon } from '../ui/Icon'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import '../foliate/view.js'
 import type { View } from '../foliate/view.js'
@@ -97,6 +99,19 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const userMoved = useRef(false)
   const localPosAt = useRef(0)
   const [remotePos, setRemotePos] = useState<{ cfi: string; progress: number } | null>(null)
+
+  // retour Android : ferme d'abord le panneau ouvert, puis le menu, avant de quitter le livre
+  useBackClose(chrome, () => setChrome(false))
+  useBackClose(!!panel, () => setPanel(null))
+  useBackClose(sheet, () => setSheet(false))
+  useBackClose(listenOpen, () => setListenOpen(false))
+  useBackClose(!!pdfOpen, () => setPdfOpen(null))
+  useBackClose(!!activeAnn, () => setActiveAnn(null))
+  useBackClose(!!noteEdit, () => setNoteEdit(null))
+  useBackClose(!!selection, () => {
+    selection?.doc.getSelection()?.removeAllRanges()
+    setSelection(null)
+  })
   const speed = useRef<Speed>({ secPerPage: 0, secPerLoc: 0 })
   const lastTurn = useRef<{ t: number; loc: number; page: number } | null>(null)
 
@@ -734,6 +749,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           setChrome(false)
           setPanel(null)
           setSheet(false)
+          setListenOpen(false)
           setSelection(null)
           e.preventDefault()
           return
@@ -850,7 +866,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
               {s.showBattery && battery && (
                 <span class="battery">
                   {' '}
-                  {battery.charging ? '⚡' : ''}
+                  {battery.charging ? <Icon name="battery-charging" size="1.1em" /> : ''}
                   {Math.round(battery.level * 100)} %
                 </span>
               )}
@@ -876,7 +892,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
         <>
           <div class="chrome-top">
             <button class="icon" onClick={onClose} title="Bibliothèque">
-              ‹
+              <Icon name="arrow-left" />
             </button>
             <div class="chrome-title">
               <div>{record?.title}</div>
@@ -898,7 +914,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
                   setPdfOpen({ start: here?.index ?? 0, labels })
                 }}
               >
-                📄
+                <Icon name="file-text" />
               </button>
             )}
             <button
@@ -909,13 +925,13 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
               }}
               title="Écouter"
             >
-              🎧
+              <Icon name="headphones" />
             </button>
             <button class="icon" onClick={() => setPanel('search')} title="Rechercher">
-              ⌕
+              <Icon name="magnifying-glass" />
             </button>
             <button class={`icon ${bookmarkHere ? 'on' : ''}`} onClick={toggleBookmark} title="Signet">
-              {bookmarkHere ? '★' : '☆'}
+              <Icon name={bookmarkHere ? 'bookmark-simple-fill' : 'bookmark-simple'} />
             </button>
           </div>
           <div class="chrome-bottom">
@@ -925,10 +941,11 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
                 title="Chapitre précédent"
                 onClick={() => loc && goTo(Math.max(0, loc.sectionIndex - 1))}
               >
-                ⏮
+                <Icon name="caret-double-left" />
               </button>
               <input
                 type="range"
+                aria-label="Position dans le livre"
                 min={0}
                 max={1}
                 step={0.0005}
@@ -945,19 +962,23 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
                   loc && goTo(Math.min((book?.sections?.length ?? 1) - 1, loc.sectionIndex + 1))
                 }
               >
-                ⏭
+                <Icon name="caret-double-right" />
               </button>
             </div>
             <div class="chrome-actions">
-              <button onClick={() => setPanel('toc')}>☰ Sommaire</button>
-              <button onClick={() => setPanel('notes')}>✎ Notes</button>
+              <button onClick={() => setPanel('toc')}>
+                <Icon name="list-bullets" /> Sommaire
+              </button>
+              <button onClick={() => setPanel('notes')}>
+                <Icon name="note-pencil" /> Notes
+              </button>
               <button
                 onClick={() => {
                   setChrome(false)
                   setSheet(true)
                 }}
               >
-                Aa Affichage
+                <Icon name="text-aa" /> Affichage
               </button>
             </div>
           </div>
@@ -1011,7 +1032,9 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           >
             Y aller
           </button>
-          <button onClick={() => setRemotePos(null)}>✕</button>
+          <button onClick={() => setRemotePos(null)} aria-label="Ignorer">
+            <Icon name="x" />
+          </button>
         </div>
       )}
 

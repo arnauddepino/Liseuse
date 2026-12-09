@@ -1,3 +1,4 @@
+import { Icon } from '../ui/Icon'
 // Page d'origine d'un livre converti depuis un PDF : le PDF tel qu'il est (images, tableaux,
 // mise en page), page après page. Ouvert à la page qu'on lisait dans le texte ; en revenant au
 // texte, on retrouve la page qu'on regardait ici.
@@ -170,7 +171,7 @@ export function PdfPane({
     <div class="pdf-pane" role="dialog" aria-label="Page d'origine">
       <div class="pdf-bar">
         <button class="icon" onClick={() => onClose(currentRef.current)} title="Revenir au texte">
-          ‹
+          <Icon name="arrow-left" />
         </button>
         <div class="pdf-title">
           <div>{title}</div>
@@ -179,10 +180,10 @@ export function PdfPane({
           </small>
         </div>
         <button class="icon small" disabled={zoom === 0} onClick={() => setZoom((z) => Math.max(0, z - 1))} title="Réduire">
-          −
+          <Icon name="magnifying-glass-minus" />
         </button>
         <button class="icon small" disabled={zoom === ZOOMS.length - 1} onClick={() => setZoom((z) => Math.min(ZOOMS.length - 1, z + 1))} title="Agrandir">
-          +
+          <Icon name="magnifying-glass-plus" />
         </button>
       </div>
       {error ? (
