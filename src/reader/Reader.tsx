@@ -830,7 +830,13 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
 
   return (
     <div class="reader" style={{ background: 'var(--book-bg)', color: 'var(--book-fg)' }}>
-      <div class="book-host" ref={host} />
+      <div
+        class="book-host"
+        ref={host}
+        // ligne d'information dans la bande de l'appareil photo : la marge du haut, qu'elle occupait,
+        // recouvre cette bande au lieu de s'y ajouter (sinon le texte commence très bas)
+        style={band >= 20 && settings ? { paddingTop: `${Math.max(0, band - settings.marginV + 6)}px` } : undefined}
+      />
 
       {s && (
         <>
