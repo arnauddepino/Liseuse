@@ -134,6 +134,15 @@ export function SettingsSheet(props: { settings: ReaderSettings; onChange: (s: R
                 </button>
               ))}
             </div>
+            <Stepper
+              label="Contraste du texte"
+              value={s.textContrast}
+              step={25}
+              min={0}
+              max={100}
+              format={(v) => (v === 0 ? 'du thème' : v === 100 ? (THEMES[s.theme].dark ? 'blanc pur' : 'noir pur') : `${v} %`)}
+              onChange={(v) => up('textContrast', v)}
+            />
             <div class="fonts">
               {FONTS.map((f) => (
                 <button

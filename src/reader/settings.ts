@@ -28,6 +28,8 @@ export interface ReaderSettings {
   flow: 'paginated' | 'scrolled'
   animated: boolean
   brightness: number // 0.2 .. 1
+  /** 0 = couleur du thème, 100 = blanc pur (thèmes sombres) ou noir pur (thèmes clairs) */
+  textContrast: number
   keepAwake: boolean
   tapLeft: TapAction
   tapCenter: TapAction
@@ -62,6 +64,7 @@ export const DEFAULTS: ReaderSettings = {
   flow: 'paginated',
   animated: true,
   brightness: 1,
+  textContrast: 0,
   keepAwake: true,
   tapLeft: 'prev',
   tapCenter: 'menu',
@@ -84,6 +87,16 @@ export const THEMES: Record<ThemeId, { label: string; bg: string; fg: string; li
   sepia: { label: 'Sépia', bg: '#F5EDDC', fg: '#3A2E1F', link: '#8C5A14', ui: '#EADFC8', dark: false },
   night: { label: 'Nuit', bg: '#1E1D1B', fg: '#CFC9BD', link: '#D9B26A', ui: '#2A2826', dark: true },
   black: { label: 'Noir', bg: '#000000', fg: '#A9A49B', link: '#C8A35E', ui: '#111111', dark: true },
+}
+
+/** Couleur du texte : celle du thème, rapprochée du blanc (ou du noir) selon le réglage Contraste. */
+export function textColor(s: ReaderSettings): string {
+  const t = THEMES[s.theme]
+  const k = Math.min(100, Math.max(0, s.textContrast ?? 0)) / 100
+  if (!k) return t.fg
+  const target = t.dark ? 255 : 0
+  const ch = [1, 3, 5].map((i) => parseInt(t.fg.slice(i, i + 2), 16))
+  return '#' + ch.map((c) => Math.round(c + (target - c) * k).toString(16).padStart(2, '0')).join('').toUpperCase()
 }
 
 export const FONTS: { id: string; label: string; family: string }[] = [
@@ -128,7 +141,7 @@ export function bookCSS(s: ReaderSettings): [string, string] {
 ${fontFaces()}
 @namespace epub "http://www.idpf.org/2007/ops";
 html { color-scheme: ${t.dark ? 'dark' : 'light'}; }
-html, body { background: ${t.bg} !important; color: ${t.fg} !important; }
+html, body { background: ${t.bg} !important; color: ${textColor(s)} !important; }
 body { font-size: ${s.fontSize}% !important; }
 a:link, a:visited { color: ${t.link} !important; }
 pre { white-space: pre-wrap !important; }
@@ -166,7 +179,7 @@ export function applyThemeVars(s: ReaderSettings) {
   const t = THEMES[s.theme]
   const root = document.documentElement
   root.style.setProperty('--book-bg', t.bg)
-  root.style.setProperty('--book-fg', t.fg)
+  root.style.setProperty('--book-fg', textColor(s))
   root.style.setProperty('--book-ui', t.ui)
   root.dataset.dark = t.dark ? '1' : '0'
   // barre d'état d'Android dans la couleur du fond de la page : elle se fond dans le livre, comme
