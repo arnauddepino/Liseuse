@@ -209,7 +209,10 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
       }}
     >
       <header class="lib-header">
-        <h1>Bibliothèque</h1>
+        <h1>
+          <img class="brand" src="./logo.svg" alt="" height="34" />
+          Bibliothèque
+        </h1>
         <div class="lib-tools">
           <input
             class="lib-search"
