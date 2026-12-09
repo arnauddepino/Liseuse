@@ -7,6 +7,7 @@ installable comme application depuis le navigateur.
 - Interface : Preact + Vite + TypeScript
 - Données : stockées dans le navigateur (IndexedDB), pour lire hors ligne
 - Synchronisation entre appareils (livres, positions, surlignages, notes, signets) via un serveur maison : voir [`server/`](server/README.md)
+- Fiche de chaque livre sur le serveur (ISBN, sujets, éditeur, couverture) : la famille voit les couvertures des livres qu'elle n'a pas téléchargés
 - Écoute : le serveur génère l'audio des livres avec la voix Phonon de Gradium (locale) ; l'appli lit, surligne la phrase en cours et tourne les pages
 
 ## Développement

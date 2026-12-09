@@ -3,6 +3,7 @@
 
 import { makeBook } from './foliate/view.js'
 import { KV, db, type AnnotationRecord, type BookRecord } from './db'
+import { extractMeta, type BookMeta } from './meta'
 import { mergeAnnotation, mergeBook, sameRecord } from '../server/merge.js'
 
 export const DEFAULT_URL = 'https://lecture.arnaudorsatelli.com'
@@ -53,6 +54,8 @@ export interface CatalogEntry {
   ownerName: string
   shared: boolean
   mine: boolean
+  meta?: Omit<BookMeta, 'description'> // absente tant qu'aucun appareil ne l'a envoyée
+  cover?: number // version de la couverture sur le serveur ; 0 : le livre n'en a pas
 }
 export interface Me {
   id: string
@@ -239,6 +242,7 @@ async function syncOnce() {
     if (data.me) await KV.set('me', data.me)
     if (data.catalog) {
       await KV.set('catalog', { rev: data.catalogRev ?? 0, books: data.catalog })
+      await forgetRemoteCovers(new Set(data.catalog.map((e) => e.id)))
       window.dispatchEvent(new Event('liseuse:catalog'))
     }
 
@@ -299,6 +303,10 @@ async function syncOnce() {
       }
     }
 
+    // 4. Fiche et couverture des livres présents ici, pour ceux que le serveur n'a pas encore
+    // (livres ajoutés avant cette version, ou par un appareil qui n'a pas pu les envoyer).
+    if (await publishMissingInfo(cfg)) again = true
+
     const error = failed.length
       ? `${failed.length > 1 ? `${failed.length} livres non transférés` : `« ${failed[0]} » non transféré`} (${lastError})`
       : null
@@ -307,6 +315,94 @@ async function syncOnce() {
   } catch (e) {
     setStatus({ running: false, detail: null, error: errorText(e) })
   }
+}
+
+// ------------------------------------------------------------------ fiche et couverture
+
+const PUBLISH_PER_SYNC = 5 // un livre se lit en entier pour sa fiche : on étale le travail
+const publishTried = new Set<string>() // une tentative par livre et par session, même en cas d'échec
+
+/** Envoie fiche et couverture des livres du catalogue qui n'en ont pas et dont le fichier est ici. */
+async function publishMissingInfo(cfg: SyncConfig): Promise<boolean> {
+  const d = await db()
+  let sent = 0
+  for (const e of (await getCatalog()).books) {
+    if (e.meta || publishTried.has(e.id) || sent >= PUBLISH_PER_SYNC) continue
+    const stored = await d.get('files', e.id)
+    if (!stored) continue
+    publishTried.add(e.id)
+    try {
+      await publishBookInfo(cfg, e.id, stored instanceof File ? stored : new File([stored], `${e.id}.${e.format}`))
+      sent++
+    } catch {
+      // sans gravité : un autre appareil ou la prochaine session s'en chargera
+    }
+  }
+  return sent > 0
+}
+
+async function publishBookInfo(cfg: SyncConfig, id: string, file: File) {
+  const book = await makeBook(file)
+  const meta = extractMeta(book.metadata)
+  const d = await db()
+  const cover = await fitCover((await d.get('covers', id)) ?? ((await book.getCover?.()) as Blob | null) ?? null)
+  if (cover) await api(cfg, `/api/covers/${id}`, { method: 'PUT', body: cover })
+  await api(cfg, `/api/meta/${id}`, jsonInit('PUT', meta))
+}
+
+/** Couverture raisonnable pour le serveur (5 Mo maximum) : réduite en JPEG si elle est trop lourde. */
+async function fitCover(blob: Blob | null): Promise<Blob | null> {
+  if (!blob || blob.size === 0) return null
+  if (blob.size <= 1.5 * 1024 * 1024 && /^image\/(jpeg|png|gif|webp)$/.test(blob.type || 'image/jpeg')) return blob
+  try {
+    const img = await createImageBitmap(blob)
+    const scale = Math.min(1, 1600 / img.height)
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(img.width * scale)
+    canvas.height = Math.round(img.height * scale)
+    canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height)
+    img.close()
+    const out = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85))
+    return out && out.size <= 5 * 1024 * 1024 ? out : null
+  } catch {
+    return null
+  }
+}
+
+// Couvertures des livres dont le fichier n'est pas ici (onglet Famille, livres pas encore
+// téléchargés) : gardées sur l'appareil avec leur version, pour l'affichage hors ligne.
+const coverKey = (id: string) => `rcover:${id}`
+const coverLoads = new Map<string, Promise<Blob | null>>()
+
+/** Couverture du serveur pour ce livre, depuis la copie de l'appareil si elle est à jour. */
+export function remoteCover(id: string, version: number | undefined): Promise<Blob | null> {
+  if (!version) return Promise.resolve(null)
+  const k = `${id}:${version}`
+  let p = coverLoads.get(k)
+  if (!p) {
+    p = (async () => {
+      const kept = await KV.get<{ v: number; blob: Blob } | null>(coverKey(id), null)
+      if (kept && kept.v === version) return kept.blob
+      try {
+        const blob = await (await apiNow(`/api/covers/${id}`)).blob()
+        await KV.set(coverKey(id), { v: version, blob })
+        return blob
+      } catch {
+        return kept?.blob ?? null // hors ligne : l'ancienne version plutôt que rien
+      } finally {
+        coverLoads.delete(k)
+      }
+    })()
+    coverLoads.set(k, p)
+  }
+  return p
+}
+
+/** Oublie les couvertures des livres qui ne sont plus dans le catalogue. */
+async function forgetRemoteCovers(keep: Set<string>) {
+  const d = await db()
+  for (const k of await d.getAllKeys('kv', IDBKeyRange.bound('rcover:', 'rcover:\uffff')))
+    if (!keep.has(String(k).slice(7))) await d.delete('kv', k)
 }
 
 function errorText(e: unknown) {
