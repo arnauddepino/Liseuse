@@ -1,3 +1,4 @@
+import { useBackClose } from '../ui/backstack'
 import { Icon } from '../ui/Icon'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Books, type BookRecord } from '../db'
@@ -181,6 +182,13 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
 
   const [alertText, alertBox] = useState<string | null>(null)
 
+  // retour Android : ferme la fenêtre ouverte au lieu de quitter l'application
+  useBackClose(!!alertText, () => alertBox(null))
+  useBackClose(!!menuFor, () => openMenu(null))
+  useBackClose(syncOpen, () => setSyncOpen(false))
+  useBackClose(!!famFor, () => setFamFor(null))
+  useBackClose(!!pending, () => setPending(null))
+
   // Échap ferme la fenêtre ouverte (clavier)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -301,8 +309,13 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
 
       {inFamily ? null : books.length === 0 ? (
         <div class="empty">
-          <p>Ta bibliothèque est vide.</p>
-          <p>Importe un livre EPUB (ou PDF, MOBI, AZW3, FB2, CBZ), ou glisse-le ici.</p>
+          <p class="empty-title">Commence ta bibliothèque</p>
+          <p>Ajoute un livre EPUB, PDF, MOBI, AZW3, FB2 ou CBZ, ou glisse-le ici.</p>
+          <p>
+            <button class="btn-primary" onClick={() => input.current?.click()}>
+              <Icon name="plus" /> Importer un livre
+            </button>
+          </p>
           {showTabs && family.length > 0 && (
             <p>
               <button class="btn-primary" onClick={() => setTab('family')}>

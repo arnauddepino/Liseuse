@@ -7,7 +7,7 @@ const BOLD = [
   'caret-double-left', 'caret-double-right', 'list-bullets', 'note-pencil', 'text-aa',
   'battery-charging', 'skip-back', 'skip-forward', 'play', 'pause', 'stop',
   'magnifying-glass-minus', 'magnifying-glass-plus', 'plus', 'cloud-check', 'cloud-warning',
-  'arrows-clockwise', 'x', 'warning',
+  'arrows-clockwise', 'x', 'warning', 'cloud',
 ]
 const FILL = ['bookmark-simple']
 

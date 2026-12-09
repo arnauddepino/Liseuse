@@ -183,10 +183,10 @@ export const since = (t: number) => {
 /** Petit bouton d'état dans l'en-tête de la bibliothèque. */
 export function SyncBadge({ onClick }: { onClick: () => void }) {
   const s = useSyncStatus()
-  const icon = !s.configured ? null : s.running ? 'arrows-clockwise' : s.error ? 'cloud-warning' : 'cloud-check'
+  const icon = !s.configured ? 'cloud' : s.running ? 'arrows-clockwise' : s.error ? 'cloud-warning' : 'cloud-check'
   return (
     <button class={`sync-badge ${s.error && s.configured ? 'warn' : ''}`} onClick={onClick} title={s.error ?? ''}>
-      {icon && <Icon name={icon} class={s.running ? 'spin' : ''} />} Synchro
+      <Icon name={icon} class={s.running ? 'spin' : ''} /> Synchro
     </button>
   )
 }

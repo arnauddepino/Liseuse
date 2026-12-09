@@ -1,3 +1,4 @@
+import { overlayDepth } from './ui/backstack'
 import { render } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { Library } from './library/Library'
@@ -37,7 +38,8 @@ function App() {
         key={bookId}
         bookId={bookId}
         onClose={() => {
-          if (history.length > 1 && location.hash.startsWith('#/livre/')) history.back()
+          // les panneaux encore ouverts ont chacun leur entrée d'historique : on remonte au-dessus
+          if (history.length > 1 && location.hash.startsWith('#/livre/')) history.go(-(overlayDepth() + 1))
           else location.hash = ''
         }}
       />

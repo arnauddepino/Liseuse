@@ -174,12 +174,44 @@ h1 + p, h2 + p, h3 + p, hr + p { text-indent: 0${imp}; }
 export const loadSettings = () => KV.get<ReaderSettings>('settings', DEFAULTS).then((s) => ({ ...DEFAULTS, ...s }))
 export const saveSettings = (s: ReaderSettings) => KV.set('settings', s)
 
+const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+const lum = (c: number[]) => {
+  const [r, g, b] = c.map((v) => {
+    v /= 255
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const ratio = (a: number[], b: number[]) => {
+  const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m)
+  return (x + 0.05) / (y + 0.05)
+}
+const hex = (c: number[]) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')
+
+/**
+ * Couleur des textes secondaires (auteur, précisions, onglets inactifs, ligne d'infos) : le texte
+ * du thème mêlé au fond, juste assez pour rester à 4,6:1 au moins sur le fond et sur la couleur
+ * des panneaux (WCAG AA). Une vraie couleur plutôt qu'une transparence, dont le contraste réel
+ * dépendait de ce qu'il y avait derrière.
+ */
+export function secondaryColor(fg: string, bg: string, ui: string): string {
+  const f = rgb(fg)
+  const b = rgb(bg)
+  const u = rgb(ui)
+  for (let k = 0.55; k < 1; k += 0.01) {
+    const c = f.map((v, i) => v * k + b[i] * (1 - k))
+    if (ratio(c, b) >= 4.6 && ratio(c, u) >= 4.6) return hex(c)
+  }
+  return fg
+}
+
 /** Couleurs de l'interface (bibliothèque comprise) alignées sur le thème de lecture. */
 export function applyThemeVars(s: ReaderSettings) {
   const t = THEMES[s.theme]
   const root = document.documentElement
   root.style.setProperty('--book-bg', t.bg)
   root.style.setProperty('--book-fg', textColor(s))
+  root.style.setProperty('--book-fg-2', secondaryColor(textColor(s), t.bg, t.ui))
   root.style.setProperty('--book-ui', t.ui)
   root.dataset.dark = t.dark ? '1' : '0'
   // barre d'état d'Android dans la couleur du fond de la page : elle se fond dans le livre, comme

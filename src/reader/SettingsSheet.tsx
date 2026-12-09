@@ -262,6 +262,7 @@ export function SettingsSheet(props: { settings: ReaderSettings; onChange: (s: R
               <span>Luminosité</span>
               <input
                 type="range"
+                aria-label="Luminosité"
                 min={0.15}
                 max={1}
                 step={0.01}
