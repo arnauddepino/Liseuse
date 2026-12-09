@@ -16,10 +16,13 @@ export default defineConfig({
         short_name: 'Lirr',
         description: 'Lecteur de livres EPUB',
         lang: 'fr',
-        display: 'standalone',
+        // plein écran, comme une liseuse : pas de barre d'état ni de bande de navigation par gestes
+        // (un glissement depuis le bord les fait réapparaître ; Lirr affiche déjà l'heure et la batterie)
+        display: 'fullscreen',
         orientation: 'any',
         background_color: '#F5EDDC',
-        theme_color: '#5B3E1E',
+        // couleur des barres système quand elles réapparaissent (celle des barres du thème Noir)
+        theme_color: '#111111',
         start_url: './',
         scope: './',
         icons: [
