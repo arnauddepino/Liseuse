@@ -115,9 +115,38 @@ def load_tts():
 SPEAKABLE = re.compile(r"[\w\d]", re.UNICODE)
 
 
+LONG_SENTENCE = 260  # au-delà, la phrase est synthétisée en plusieurs morceaux (moins de risque de boucle)
+
+
+def speakable_pieces(t: str) -> list[str]:
+    """Découpe une phrase très longue en morceaux de moins de LONG_SENTENCE caractères, aux
+    points-virgules, deux-points, tirets d'incise puis virgules, sans jamais couper un mot."""
+    if len(t) <= LONG_SENTENCE:
+        return [t]
+    for sep in (r"(?<=[;:])\s+", r"\s+(?=[–—] )", r"(?<=,)\s+"):
+        parts = [p for p in re.split(sep, t) if p.strip()]
+        if len(parts) > 1:
+            out: list[str] = []
+            cur = ""
+            for p in parts:
+                if cur and len(cur) + 1 + len(p) > LONG_SENTENCE:
+                    out.append(cur)
+                    cur = p
+                else:
+                    cur = f"{cur} {p}".strip()
+            if cur:
+                out.append(cur)
+            if all(len(x) <= LONG_SENTENCE for x in out):
+                return out
+            return [y for x in out for y in speakable_pieces(x)] if len(out) > 1 else out
+    return [t]
+
+
 def clean_text(t: str) -> str:
     t = t.replace(" ", " ").replace(" ", " ")
     t = re.sub(r"[«»“”„]", "", t)  # les guillemets n'apportent rien à l'oral
+    # figures de géométrie : « A' », « D′ » se lisent « A prime » (l'apostrophe seule égare la voix)
+    t = re.sub(r"\b([A-Z])['’′](?=[\s,.;:)]|$)", r"\1 prime", t)
     t = re.sub(r"\s+", " ", t).strip()
     return t
 
@@ -177,7 +206,9 @@ def generate_section(tts, voice_name: str, section: dict, dest_dir: Path) -> flo
         if not SPEAKABLE.search(text):
             timings.append({"c": u["c"], "s": round(t, 3), "e": round(t, 3)})
             continue
-        wav = synth_bounded(tts, voice_name, text, sr, f"chapitre {section['index']}, phrase {k + 1}")
+        pieces = [synth_bounded(tts, voice_name, p, sr, f"chapitre {section['index']}, phrase {k + 1}")
+                  for p in speakable_pieces(text)]
+        wav = np.concatenate(pieces) if len(pieces) > 1 else pieces[0]
         d = len(wav) / sr
         timings.append({"c": u["c"], "s": round(t, 3), "e": round(t + d, 3)})
         parts.append(wav)
