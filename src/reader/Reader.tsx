@@ -63,6 +63,12 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const host = useRef<HTMLDivElement>(null)
   const viewRef = useRef<View | null>(null)
   const [settings, setSettingsState] = useState<ReaderSettings | null>(null)
+  // défilement automatique : en cours (et en pause ou non) ; null = arrêté
+  const [auto, setAuto] = useState<{ paused: boolean } | null>(null)
+  const autoRef = useRef<{ paused: boolean } | null>(null)
+  autoRef.current = auto
+  const [autoBar, setAutoBar] = useState(false)
+  const autoBarTimer = useRef<number>()
   const settingsRef = useRef<ReaderSettings | null>(null)
   const [record, setRecord] = useState<BookRecord | null>(null)
   const [loc, setLoc] = useState<Loc | null>(null)
@@ -101,6 +107,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const [remotePos, setRemotePos] = useState<{ cfi: string; progress: number } | null>(null)
 
   // retour Android : ferme d'abord le panneau ouvert, puis le menu, avant de quitter le livre
+  useBackClose(!!auto, () => stopAuto())
   useBackClose(chrome, () => setChrome(false))
   useBackClose(!!panel, () => setPanel(null))
   useBackClose(sheet, () => setSheet(false))
@@ -123,7 +130,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     applyThemeVars(s)
     if (!view?.renderer) return
     const r = view.renderer
-    r.setAttribute('flow', s.flow)
+    // le défilement automatique passe en mode défilement le temps de la lecture
+    r.setAttribute('flow', autoRef.current ? 'scrolled' : s.flow)
     r.setAttribute('margin', `${s.marginV}px`)
     r.setAttribute('max-inline-size', `${s.maxWidth}px`)
     r.setAttribute('max-column-count', s.columns === '1' ? '1' : '2')
@@ -156,6 +164,75 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     else v.prev()
   }, [])
 
+  // ------------------------------------------------------------------ défilement automatique
+
+  const lineHeightPx = (s: ReaderSettings) => (16 * s.fontSize * s.lineHeight) / 100
+  const autoSpeed = (s: ReaderSettings) => (s.autoScrollLpm * lineHeightPx(s)) / 60
+
+  const showAutoBar = (ms = 3500) => {
+    window.clearTimeout(autoBarTimer.current)
+    setAutoBar(true)
+    autoBarTimer.current = window.setTimeout(() => {
+      // reste affichée tant que c'est en pause
+      if (!autoRef.current?.paused) setAutoBar(false)
+    }, ms)
+  }
+
+  const startAuto = () => {
+    const view = viewRef.current
+    const s = settingsRef.current
+    if (!view?.renderer || !s) return
+    setChrome(false)
+    setPanel(null)
+    setSheet(false)
+    const st = { paused: false }
+    autoRef.current = st
+    setAuto(st)
+    const r = view.renderer as any
+    const go = () => r.startAutoScroll(autoSpeed(s))
+    if (s.flow !== 'scrolled') {
+      r.setAttribute('flow', 'scrolled') // le temps du défilement ; le mode pages revient à l'arrêt
+      setTimeout(go, 400)
+    } else go()
+    showAutoBar()
+  }
+
+  const stopAuto = () => {
+    const r = viewRef.current?.renderer as any
+    r?.stopAutoScroll?.()
+    autoRef.current = null
+    setAuto(null)
+    setAutoBar(false)
+    const s = settingsRef.current
+    if (r && s && s.flow !== 'scrolled') r.setAttribute('flow', s.flow)
+  }
+
+  function toggleAutoPause() {
+    const cur = autoRef.current
+    if (!cur) return
+    const st = { paused: !cur.paused }
+    autoRef.current = st
+    setAuto(st)
+    ;(viewRef.current?.renderer as any)?.pauseAutoScroll?.(st.paused)
+    if (st.paused) {
+      window.clearTimeout(autoBarTimer.current)
+      setAutoBar(true)
+    } else showAutoBar(2000)
+  }
+
+  const setAutoLpm = (lpm: number) => {
+    const s = settingsRef.current
+    if (!s) return
+    const next = { ...s, autoScrollLpm: Math.round(clamp(lpm, 2, 200)) }
+    settingsRef.current = next
+    setSettingsState(next)
+    saveSettings(next)
+    ;(viewRef.current?.renderer as any)?.setAutoScrollSpeed?.(autoSpeed(next))
+    if (!autoRef.current?.paused) showAutoBar()
+  }
+
+  useEffect(() => () => window.clearTimeout(autoBarTimer.current), [])
+
   const doTap = useCallback(
     (x: number) => {
       const s = settingsRef.current
@@ -164,6 +241,16 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
         setChrome(false)
         setPanel(null)
         setSheet(false)
+        return
+      }
+      // défilement automatique : un appui met en pause ou relance, et montre les réglages
+      if (autoRef.current) {
+        toggleAutoPause()
+        return
+      }
+      // mode défilement : on avance en faisant défiler, pas en touchant ; tout appui ouvre le menu
+      if (s.flow === 'scrolled') {
+        setChrome(true)
         return
       }
       const w = window.innerWidth
@@ -262,6 +349,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     [refreshAnns],
   )
 
+  const [pull, setPull] = useState<{ dir: 1 | -1; progress: number } | null>(null)
+  const pullTimer = useRef<number>()
   const [undo, setUndo] = useState<AnnotationRecord[] | null>(null)
   const undoTimer = useRef<number>()
   const restoreAnns = async (list: AnnotationRecord[]) => {
@@ -410,6 +499,15 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       view.addEventListener('load', onLoad as EventListener)
       view.addEventListener('draw-annotation', onDraw as EventListener)
       view.addEventListener('show-annotation', onShowAnn as EventListener)
+      view.renderer.addEventListener('autoscroll', () => stopAuto())
+      // mode défilement : traction en butée de chapitre (voir paginator.js)
+      view.renderer.addEventListener('overscroll', ((e: CustomEvent<{ dir: 1 | -1; progress: number; done: boolean }>) => {
+        window.clearTimeout(pullTimer.current)
+        const { dir, progress } = e.detail
+        setPull(progress > 0 ? { dir, progress } : null)
+        // molette : pas d'événement de fin, on efface l'indication après un moment sans mouvement
+        if (progress > 0) pullTimer.current = window.setTimeout(() => setPull(null), 700)
+      }) as EventListener)
       view.addEventListener('create-overlay', () => drawAll())
       view.addEventListener('external-link', (e: Event) => {
         e.preventDefault()
@@ -766,6 +864,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           else return
           break
         case 'Escape':
+          if (autoRef.current) stopAuto()
           setActiveAnn(null)
           setChrome(false)
           setPanel(null)
@@ -803,7 +902,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   }, [])
 
   useEffect(() => {
-    if (!settings?.keepAwake || !('wakeLock' in navigator)) return
+    if (!(settings?.keepAwake || (auto && !auto.paused)) || !('wakeLock' in navigator)) return
     let lock: any = null
     const acquire = async () => {
       try {
@@ -819,7 +918,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       document.removeEventListener('visibilitychange', onVis)
       lock?.release?.()
     }
-  }, [settings?.keepAwake])
+  }, [settings?.keepAwake, !!auto && !auto.paused])
 
   useEffect(() => {
     // seule la largeur compte pour la mise en page : une barre système qui apparaît un instant
@@ -906,6 +1005,50 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           {bookmarkHere && <div class="ribbon" title="Signet" />}
           <div class="dimmer" style={{ opacity: 1 - s.brightness }} />
           {brightnessHint !== null && <div class="toast">Luminosité {Math.round(brightnessHint * 100)} %</div>}
+          {auto && autoBar && (
+            <div class="auto-bar" role="toolbar" aria-label="Défilement automatique" onClick={(e) => e.stopPropagation()}>
+              <button class="icon small" onClick={() => setAutoLpm((settings?.autoScrollLpm ?? 25) - 1)} aria-label="Plus lent">
+                <Icon name="minus" />
+              </button>
+              <div class="auto-speed">
+                <input
+                  type="range"
+                  min={2}
+                  max={120}
+                  step={1}
+                  value={settings?.autoScrollLpm ?? 25}
+                  aria-label="Vitesse du défilement"
+                  onInput={(e) => setAutoLpm(Number((e.target as HTMLInputElement).value))}
+                />
+                <small>{settings?.autoScrollLpm ?? 25} lignes / min</small>
+              </div>
+              <button class="icon small" onClick={() => setAutoLpm((settings?.autoScrollLpm ?? 25) + 1)} aria-label="Plus rapide">
+                <Icon name="plus" />
+              </button>
+              <button class="icon small" onClick={toggleAutoPause} aria-label={auto.paused ? 'Reprendre' : 'Pause'}>
+                <Icon name={auto.paused ? 'play' : 'pause'} />
+              </button>
+              <button class="icon small" onClick={stopAuto} aria-label="Arrêter le défilement">
+                <Icon name="x" />
+              </button>
+            </div>
+          )}
+          {pull && (
+            <div class={`pull-hint ${pull.dir > 0 ? 'bottom' : 'top'} ${pull.progress >= 1 ? 'ready' : ''}`} aria-live="polite">
+              <span class="pull-ring" style={{ '--p': pull.progress } as never}>
+                <span class="pull-in">
+                  <Icon name={pull.dir > 0 ? 'arrow-down' : 'arrow-up'} />
+                </span>
+              </span>
+              {pull.progress >= 1
+                ? pull.dir > 0
+                  ? 'Relâche pour le chapitre suivant'
+                  : 'Relâche pour le chapitre précédent'
+                : pull.dir > 0
+                  ? 'Tire pour le chapitre suivant'
+                  : 'Tire pour le chapitre précédent'}
+            </div>
+          )}
           {undo && (
             <div class="toast undo" role="status">
               {undo[0].kind === 'bookmark' ? 'Signet supprimé' : 'Surlignage supprimé'}
@@ -953,6 +1096,9 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
               title="Écouter"
             >
               <Icon name="headphones" />
+            </button>
+            <button class="icon" onClick={startAuto} title="Défilement automatique">
+              <Icon name="scroll" />
             </button>
             <button class="icon" onClick={() => setPanel('search')} title="Rechercher">
               <Icon name="magnifying-glass" />
