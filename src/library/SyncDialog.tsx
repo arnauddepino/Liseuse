@@ -181,9 +181,19 @@ export const since = (t: number) => {
 }
 
 /** Petit bouton d'état dans l'en-tête de la bibliothèque. */
-export function SyncBadge({ onClick }: { onClick: () => void }) {
+export function SyncBadge({ onClick, compact }: { onClick: () => void; compact?: boolean }) {
   const s = useSyncStatus()
   const icon = !s.configured ? 'cloud' : s.running ? 'arrows-clockwise' : s.error ? 'cloud-warning' : 'cloud-check'
+  if (compact) {
+    const state = !s.configured ? 'off' : s.running ? 'busy' : s.error ? 'warn' : 'ok'
+    const label = { off: 'Synchronisation : non configurée', busy: 'Synchronisation en cours', warn: `Synchronisation : ${s.error ?? 'erreur'}`, ok: 'Synchronisation : à jour' }[state]
+    return (
+      <button class={`icon sync-dot ${state}`} onClick={onClick} aria-label={label} title={label}>
+        <Icon name={icon} class={s.running ? 'spin' : ''} />
+        {state !== 'off' && state !== 'busy' && <span class="dot" aria-hidden="true" />}
+      </button>
+    )
+  }
   return (
     <button class={`sync-badge ${s.error && s.configured ? 'warn' : ''}`} onClick={onClick} title={s.error ?? ''}>
       <Icon name={icon} class={s.running ? 'spin' : ''} /> Synchro
