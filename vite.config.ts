@@ -10,7 +10,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
-      includeAssets: ['icon.svg', 'logo.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'],
+      includeAssets: ['icon.svg', 'logo-light.svg', 'logo-dark.svg', 'wordmark-light.svg', 'wordmark-dark.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'],
       manifest: {
         name: 'Lirr',
         short_name: 'Lirr',
@@ -20,7 +20,7 @@ export default defineConfig({
         // prend la couleur du fond de la page (voir applyThemeVars), la barre de gestes celle-ci
         display: 'standalone',
         orientation: 'any',
-        background_color: '#F4E9D6', // fond du logo : écran de démarrage sans rupture
+        background_color: '#32170E', // fond du logo : écran de démarrage sans rupture
         theme_color: '#000000',
         start_url: './',
         scope: './',
