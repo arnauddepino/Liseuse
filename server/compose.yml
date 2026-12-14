@@ -6,6 +6,7 @@ services:
     env_file: .env
     environment:
       - ALLOWED_ORIGINS=https://arnauddepino.github.io
+      - TZ=Europe/Paris
     volumes:
       - ./data:/data
     ports:
@@ -18,6 +19,7 @@ services:
     env_file: .env
     environment:
       - THREADS=4
+      - TZ=Europe/Paris # heures du journal à l'heure de Paris (sinon UTC)
     volumes:
       - ./data:/data
       - ./models:/models
