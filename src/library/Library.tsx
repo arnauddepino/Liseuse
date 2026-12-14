@@ -2,7 +2,7 @@ import { useBackClose } from '../ui/backstack'
 import { Icon } from '../ui/Icon'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { Books, type BookRecord } from '../db'
-import { importBook } from './importBook'
+import { importBook, importMoonHighlights } from './importBook'
 import { SyncBadge, SyncDialog, useSyncStatus } from './SyncDialog'
 import { deleteForAll, getCatalog, getMe, remoteCover, setShared, syncNow, type CatalogEntry, type Me } from '../sync'
 
@@ -47,6 +47,7 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
   const [busy, setBusy] = useState<string | null>(null)
   const [drag, setDrag] = useState(false)
   const [menuFor, setMenuFor] = useState<BookRecord | null>(null)
+  const moonInput = useRef<HTMLInputElement>(null)
   // Suppression en deux temps ; l'armement ne vaut que pour le livre dont le menu est ouvert
   const [confirmDelete, setConfirmDelete] = useState(false)
   const openMenu = (b: BookRecord | null) => {
@@ -149,7 +150,11 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
 
   /** Choix du partage avant l'import, si l'appareil est relié au serveur. */
   function chooseFiles(files: FileList | File[]) {
-    const list = Array.from(files)
+    const all = Array.from(files)
+    // exports de surlignages Moon+ Reader : rattachés au livre du même titre
+    const moon = all.filter((f) => /\.mrexpt$/i.test(f.name))
+    if (moon.length) importMoon(moon)
+    const list = all.filter((f) => !/\.mrexpt$/i.test(f.name))
     if (!list.length) return
     if (sync.configured) {
       setShareNew(true)
@@ -161,6 +166,31 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
     () => books.filter((b) => b.lastReadAt && !b.finished).sort((a, b) => b.lastReadAt - a.lastReadAt)[0],
     [books],
   )
+
+  async function importMoon(files: File[], target?: BookRecord) {
+    const lines: string[] = []
+    for (const f of files) {
+      setBusy('Surlignages Moon+ Reader…')
+      try {
+        const r = await importMoonHighlights(f, target, (step) => setBusy(step))
+        lines.push(
+          `« ${r.book.title} » : ${r.added} surlignage${r.added > 1 ? 's' : ''} repris` +
+            (r.already ? `, ${r.already} déjà présent${r.already > 1 ? 's' : ''}` : '') +
+            '.' +
+            (r.resumed ? '\nLa lecture reprendra au dernier passage surligné.' : '') +
+            (r.notFound.length
+              ? `\n${r.notFound.length} passage${r.notFound.length > 1 ? 's' : ''} introuvable${r.notFound.length > 1 ? 's' : ''} dans ce fichier du livre :\n` +
+                r.notFound.map((t) => `· ${t}…`).join('\n')
+              : ''),
+        )
+      } catch (e) {
+        lines.push(`${f.name} : ${(e as Error).message}`)
+      }
+    }
+    setBusy(null)
+    await refresh()
+    alertBox(lines.join('\n\n'))
+  }
 
   async function addFiles(files: FileList | File[], shared = true) {
     const list = Array.from(files)
@@ -244,7 +274,7 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
             ref={input}
             type="file"
             multiple
-            accept=".epub,.mobi,.azw,.azw3,.fb2,.fbz,.cbz,.pdf,application/epub+zip,application/pdf"
+            accept=".epub,.mobi,.azw,.azw3,.fb2,.fbz,.cbz,.pdf,.mrexpt,application/epub+zip,application/pdf"
             hidden
             onChange={(e) => {
               const f = (e.target as HTMLInputElement).files
@@ -397,6 +427,19 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
               >
                 {menuFor.finished ? 'Marquer comme non lu' : 'Marquer comme terminé'}
               </button>
+              <button onClick={() => moonInput.current?.click()}>Reprendre les surlignages de Moon+ Reader…</button>
+              <input
+                ref={moonInput}
+                type="file"
+                hidden
+                onChange={(e) => {
+                  const f = (e.target as HTMLInputElement).files?.[0]
+                  ;(e.target as HTMLInputElement).value = ''
+                  const target = menuFor
+                  openMenu(null)
+                  if (f) importMoon([f], target)
+                }}
+              />
               <button
                 class="danger"
                 onClick={async () => {

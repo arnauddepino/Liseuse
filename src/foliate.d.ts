@@ -47,3 +47,10 @@ declare module '*/foliate/epubcfi.js' {
   export const compare: (a: string, b: string) => number
   export const fake: { fromIndex: (i: number) => string; toIndex: (parts: unknown) => number }
 }
+
+declare module '*/foliate/progress.js' {
+  export class TOCProgress {
+    init(o: { toc: unknown[]; ids: string[]; splitHref: (h: string) => unknown; getFragment: (doc: Document, id: string) => unknown }): Promise<void>
+    getProgress(index: number, range?: Range): { label?: string; href?: string } | undefined
+  }
+}

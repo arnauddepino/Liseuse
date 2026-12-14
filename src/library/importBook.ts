@@ -173,3 +173,140 @@ async function addPdfHighlights(bookId: string, conv: import('../pdf/convert').P
   }
   book.destroy?.()
 }
+
+// ------------------------------------------------------------------ surlignages de Moon+ Reader
+
+export interface MoonImportResult {
+  book: BookRecord
+  added: number
+  already: number
+  notFound: string[] // débuts des passages introuvables dans le texte
+  /** livre jamais ouvert dans Lirr : la lecture reprend au dernier passage surligné */
+  resumed: boolean
+}
+
+/**
+ * Reprend les surlignages d'un export Moon+ Reader (.mrexpt) dans le livre correspondant de la
+ * bibliothèque (retrouvé par son titre). Chaque passage est cherché dans le texte du livre ; un
+ * second import du même fichier ne crée pas de doublon, et un surlignage supprimé dans Lirr
+ * n'est pas recréé.
+ */
+export async function importMoonHighlights(file: File, target?: BookRecord, onStep?: (step: string) => void): Promise<MoonImportResult> {
+  const { parseMrexpt, moonColor, keyOf, findPassage, searchOrder, titleKey } = await import('./moon')
+  const marks = parseMrexpt(await file.text())
+  if (!marks.length) throw new Error('Aucun surlignage trouvé dans ce fichier Moon+ Reader.')
+
+  // le livre : même titre (ou même nom de fichier) dans la bibliothèque
+  const books = (await Books.all()).filter((b) => !b.deleted)
+  const wanted = [marks[0].title, marks[0].path.split('/').pop()?.replace(/\.[a-z0-9]+$/i, '') ?? ''].map(titleKey).filter(Boolean)
+  const book =
+    target ??
+    books.find((b) => wanted.includes(titleKey(b.title))) ??
+    books.find((b) => wanted.some((w) => w.startsWith(titleKey(b.title)) || titleKey(b.title).startsWith(w)))
+  if (!book) throw new Error(`Le livre « ${marks[0].title} » n'est pas dans ta bibliothèque. Importe d'abord le livre, puis ce fichier.`)
+  const blob = await Books.file(book.id)
+  if (!blob) throw new Error(`Le livre « ${book.title} » n'est pas encore sur cet appareil. Ouvre-le une fois, puis réimporte ce fichier.`)
+
+  const fb = await makeBook(new File([blob], `${book.id}.${book.format || 'epub'}`))
+  const { TOCProgress } = await import('../foliate/progress.js')
+  let toc: any = null
+  if (fb.splitTOCHref && fb.getTOCFragment) {
+    toc = new TOCProgress()
+    await toc.init({ toc: fb.toc ?? [], ids: fb.sections.map((s: any) => s.id), splitHref: fb.splitTOCHref.bind(fb), getFragment: fb.getTOCFragment.bind(fb) })
+  }
+  const sizes: number[] = fb.sections.map((s: any) => (s.linear === 'no' ? 0 : s.size ?? 0))
+  const total = sizes.reduce((a, b) => a + b, 0) || 1
+
+  // texte de chaque section, sans espaces, avec pour chaque caractère son nœud et sa position
+  type Index = { doc: Document; key: string; nodes: Text[]; node: Int32Array; off: Int32Array }
+  const cache = new Map<number, Index | null>()
+  const indexOf = async (i: number): Promise<Index | null> => {
+    if (cache.has(i)) return cache.get(i)!
+    let idx: Index | null = null
+    try {
+      const doc = (await fb.sections[i].createDocument()) as Document
+      const nodes: Text[] = []
+      const chars: string[] = []
+      const nodeOf: number[] = []
+      const offOf: number[] = []
+      const walker = doc.createTreeWalker(doc.body ?? doc.documentElement, NodeFilter.SHOW_TEXT)
+      for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+        const t = n.data
+        for (let k = 0; k < t.length; k++) {
+          const c = keyOf(t[k])
+          if (!c) continue
+          chars.push(c)
+          nodeOf.push(nodes.length)
+          offOf.push(k)
+        }
+        nodes.push(n)
+      }
+      idx = { doc, key: chars.join(''), nodes, node: Int32Array.from(nodeOf), off: Int32Array.from(offOf) }
+    } catch {
+      idx = null
+    }
+    cache.set(i, idx)
+    return idx
+  }
+
+  const d = await db()
+  const now = Date.now()
+  let added = 0
+  let already = 0
+  const notFound: string[] = []
+  let furthest: { cfi: string; progress: number } | null = null
+  for (const [n, m] of marks.entries()) {
+    onStep?.(`Surlignages Moon+ : ${n + 1}/${marks.length}`)
+    const annId = (await sha1Id(new Blob([`${book.id}:moon:${m.id}:${m.time}`]))) + 'moon'
+    if (await d.get('annotations', annId)) {
+      already++
+      continue
+    }
+    const needle = keyOf(m.text)
+    let placed = false
+    for (const i of searchOrder(m.chapter, fb.sections.length)) {
+      const idx = await indexOf(i)
+      if (!idx) continue
+      const near = idx.key.length ? Math.min(1, m.position / Math.max(1, idx.key.length * 1.15)) : 0
+      const hit = findPassage(idx.key, needle, near)
+      if (!hit) continue
+      const [a, b] = hit
+      const range = idx.doc.createRange()
+      range.setStart(idx.nodes[idx.node[a]], idx.off[a])
+      range.setEnd(idx.nodes[idx.node[b - 1]], idx.off[b - 1] + 1)
+      const before = sizes.slice(0, i).reduce((x, y) => x + y, 0)
+      const progress = Math.min(1, (before + (a / Math.max(1, idx.key.length)) * sizes[i]) / total)
+      const section = fb.sections[i]
+      const rec: AnnotationRecord = {
+        id: annId,
+        bookId: book.id,
+        kind: 'highlight',
+        cfi: CFI.joinIndir(section.cfi ?? CFI.fake.fromIndex(i), CFI.fromRange(range)),
+        text: m.text,
+        color: moonColor(m.color),
+        style: m.strike ? 'strikethrough' : m.underline ? 'underline' : 'highlight',
+        note: m.note,
+        chapter: (toc?.getProgress(i, range)?.label ?? '').trim(),
+        progress,
+        createdAt: m.time,
+        updatedAt: now,
+      }
+      await d.put('annotations', rec)
+      added++
+      if (!furthest || rec.progress > furthest.progress) furthest = { cfi: rec.cfi, progress: rec.progress }
+      placed = true
+      break
+    }
+    if (!placed) notFound.push(m.text.slice(0, 60))
+  }
+  fb.destroy?.()
+  // livre pas encore commencé dans Lirr : on reprend là où la lecture en était dans Moon+
+  let resumed = false
+  const cur = await Books.get(book.id)
+  if (furthest && cur && !cur.cfi && !(cur.progress > 0)) {
+    await Books.savePosition(book.id, furthest.cfi, furthest.progress)
+    resumed = true
+  }
+  notifyChange()
+  return { book, added, already, notFound, resumed }
+}
