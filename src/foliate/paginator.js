@@ -448,6 +448,11 @@ export class Paginator extends HTMLElement {
     #scrollBounds
     #touchState
     #touchScrolled
+    // Lirr : en mode défilement, tirer au-delà du début ou de la fin d'un chapitre passe au
+    // précédent ou au suivant (comme Moon+ Reader). Distance à tirer, en pixels de doigt.
+    #pull = null
+    #wheel = { acc: 0, t: 0 }
+    static PULL = 110
     #lastVisibleRange
     constructor() {
         super()
@@ -568,10 +573,14 @@ export class Paginator extends HTMLElement {
         this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
         this.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
         this.addEventListener('touchend', this.#onTouchEnd.bind(this))
+        this.addEventListener('touchcancel', this.#onTouchEnd.bind(this))
+        this.addEventListener('wheel', this.#onWheel.bind(this), { passive: true })
         this.addEventListener('load', ({ detail: { doc } }) => {
             doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
             doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
             doc.addEventListener('touchend', this.#onTouchEnd.bind(this))
+            doc.addEventListener('touchcancel', this.#onTouchEnd.bind(this))
+            doc.addEventListener('wheel', this.#onWheel.bind(this), { passive: true })
         })
 
         this.addEventListener('relocate', ({ detail }) => {
@@ -831,11 +840,16 @@ export class Paginator extends HTMLElement {
             t: e.timeStamp,
             vx: 0, xy: 0,
         }
+        this.#pull = this.scrolled && !this.#vertical ? { lastY: touch?.screenY, from: null, dir: 0, amount: 0 } : null
     }
     #onTouchMove(e) {
         const state = this.#touchState
         if (state.pinched) return
         state.pinched = globalThis.visualViewport.scale > 1
+        if (this.scrolled && !state.pinched && e.touches.length === 1 && this.#pull) {
+            if (this.#onPull(e.changedTouches[0].screenY)) e.preventDefault()
+            return
+        }
         if (this.scrolled || state.pinched) return
         if (e.touches.length > 1) {
             if (this.#touchScrolled) e.preventDefault()
@@ -854,9 +868,73 @@ export class Paginator extends HTMLElement {
         this.#touchScrolled = true
         this.scrollBy(dx, dy)
     }
+    #atScrollStart() {
+        return this.start <= 1
+    }
+    #atScrollEnd() {
+        return this.viewSize - this.end <= 2
+    }
+    #emitPull(dir, progress, done = false) {
+        this.dispatchEvent(new CustomEvent('overscroll', { detail: { dir, progress, done } }))
+    }
+    /** Doigt qui continue de tirer en butée de chapitre ; vrai tant que la traction est en cours. */
+    #onPull(y) {
+        const p = this.#pull
+        if (p.from == null) {
+            const moving = y - p.lastY // > 0 : le doigt descend, on remonte dans le texte
+            if (moving < 0 && this.#atScrollEnd() && this.#adjacentIndex(1) != null) { p.dir = 1; p.from = p.lastY }
+            else if (moving > 0 && this.#atScrollStart() && this.#adjacentIndex(-1) != null) { p.dir = -1; p.from = p.lastY }
+        }
+        p.lastY = y
+        if (p.from == null) return false
+        const amount = p.dir > 0 ? p.from - y : y - p.from
+        if (amount <= 0) {
+            // retour en arrière : on rend la main au défilement normal
+            p.from = null
+            p.amount = 0
+            this.#container.style.transform = ''
+            this.#emitPull(p.dir, 0)
+            return false
+        }
+        p.amount = amount
+        // résistance élastique : le texte suit de moins en moins le doigt
+        const shift = 70 * Math.tanh(amount / 140)
+        this.#container.style.transition = ''
+        this.#container.style.transform = `translateY(${-p.dir * shift}px)`
+        this.#emitPull(p.dir, Math.min(1, amount / Paginator.PULL))
+        return true
+    }
+    #endPull() {
+        const p = this.#pull
+        this.#pull = null
+        if (!p || p.from == null) return
+        const go = p.amount >= Paginator.PULL
+        this.#container.style.transition = 'transform .2s ease-out'
+        this.#container.style.transform = ''
+        setTimeout(() => { this.#container.style.transition = '' }, 220)
+        this.#emitPull(p.dir, 0, go)
+        if (go) this.#turnPage(p.dir)
+    }
+    /** Molette ou pavé tactile (PC) : insister en butée de chapitre passe au suivant. */
+    #onWheel(e) {
+        if (!this.scrolled || this.#vertical || !e.deltaY) return
+        const dir = e.deltaY > 0 ? 1 : -1
+        const blocked = dir > 0 ? this.#atScrollEnd() : this.#atScrollStart()
+        const w = this.#wheel
+        if (!blocked || this.#adjacentIndex(dir) == null) { w.acc = 0; return }
+        if (e.timeStamp - w.t > 600 || Math.sign(w.acc) !== dir) w.acc = 0
+        w.t = e.timeStamp
+        w.acc += e.deltaY
+        const progress = Math.min(1, Math.abs(w.acc) / 600)
+        this.#emitPull(dir, progress, progress >= 1)
+        if (progress >= 1) {
+            w.acc = 0
+            this.#turnPage(dir)
+        }
+    }
     #onTouchEnd() {
         this.#touchScrolled = false
-        if (this.scrolled) return
+        if (this.scrolled) return this.#endPull()
 
         // XXX: Firefox seems to report scale as 1... sometimes...?
         // at this point I'm basically throwing `requestAnimationFrame` at

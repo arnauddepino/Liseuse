@@ -166,6 +166,11 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
         setSheet(false)
         return
       }
+      // mode défilement : on avance en faisant défiler, pas en touchant ; tout appui ouvre le menu
+      if (s.flow === 'scrolled') {
+        setChrome(true)
+        return
+      }
       const w = window.innerWidth
       const zone = x < w * 0.3 ? 'left' : x > w * 0.7 ? 'right' : 'center'
       let action: TapAction
@@ -262,6 +267,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     [refreshAnns],
   )
 
+  const [pull, setPull] = useState<{ dir: 1 | -1; progress: number } | null>(null)
+  const pullTimer = useRef<number>()
   const [undo, setUndo] = useState<AnnotationRecord[] | null>(null)
   const undoTimer = useRef<number>()
   const restoreAnns = async (list: AnnotationRecord[]) => {
@@ -410,6 +417,14 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       view.addEventListener('load', onLoad as EventListener)
       view.addEventListener('draw-annotation', onDraw as EventListener)
       view.addEventListener('show-annotation', onShowAnn as EventListener)
+      // mode défilement : traction en butée de chapitre (voir paginator.js)
+      view.renderer.addEventListener('overscroll', ((e: CustomEvent<{ dir: 1 | -1; progress: number; done: boolean }>) => {
+        window.clearTimeout(pullTimer.current)
+        const { dir, progress } = e.detail
+        setPull(progress > 0 ? { dir, progress } : null)
+        // molette : pas d'événement de fin, on efface l'indication après un moment sans mouvement
+        if (progress > 0) pullTimer.current = window.setTimeout(() => setPull(null), 700)
+      }) as EventListener)
       view.addEventListener('create-overlay', () => drawAll())
       view.addEventListener('external-link', (e: Event) => {
         e.preventDefault()
@@ -906,6 +921,22 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           {bookmarkHere && <div class="ribbon" title="Signet" />}
           <div class="dimmer" style={{ opacity: 1 - s.brightness }} />
           {brightnessHint !== null && <div class="toast">Luminosité {Math.round(brightnessHint * 100)} %</div>}
+          {pull && (
+            <div class={`pull-hint ${pull.dir > 0 ? 'bottom' : 'top'} ${pull.progress >= 1 ? 'ready' : ''}`} aria-live="polite">
+              <span class="pull-ring" style={{ '--p': pull.progress } as never}>
+                <span class="pull-in">
+                  <Icon name={pull.dir > 0 ? 'arrow-down' : 'arrow-up'} />
+                </span>
+              </span>
+              {pull.progress >= 1
+                ? pull.dir > 0
+                  ? 'Relâche pour le chapitre suivant'
+                  : 'Relâche pour le chapitre précédent'
+                : pull.dir > 0
+                  ? 'Tire pour le chapitre suivant'
+                  : 'Tire pour le chapitre précédent'}
+            </div>
+          )}
           {undo && (
             <div class="toast undo" role="status">
               {undo[0].kind === 'bookmark' ? 'Signet supprimé' : 'Surlignage supprimé'}

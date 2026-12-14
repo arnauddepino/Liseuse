@@ -217,6 +217,13 @@ export function SettingsSheet(props: { settings: ReaderSettings; onChange: (s: R
 
         {tab === 'gestes' && (
           <div class="sheet-body">
+            {s.flow === 'scrolled' && (
+              <p class="muted small">
+                En mode défilement, on avance en faisant défiler le texte : un appui n'importe où affiche le menu, et tirer
+                au-delà de la fin (ou du début) d'un chapitre passe au suivant (ou au précédent). Les zones d'appui ci-dessous
+                servent en mode pages.
+              </p>
+            )}
             <Toggle label="Mode une main" hint="(tout l'écran avance, bord gauche recule)" value={s.tapAllNext} onChange={(v) => up('tapAllNext', v)} />
             {!s.tapAllNext && (
               <>
