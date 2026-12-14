@@ -133,6 +133,36 @@ def encode_m4a(audio: np.ndarray, sr: int, dest: Path):
     tmp.replace(dest)
 
 
+# Garde-fou : la voix produit le son au fil de l'eau et décide seule quand s'arrêter. Sur une phrase
+# inhabituelle, elle peut ne jamais s'arrêter (une heure de calcul sur une seule phrase). Une phrase
+# française dure environ 0,07 s par caractère : au-delà de MAX_SEC_PER_CHAR, on coupe et on réessaie
+# avec un autre tirage ; si ça recommence, la phrase est remplacée par un court silence.
+MAX_SEC_PER_CHAR = 0.25
+MAX_SEC_MIN = 8.0
+
+
+def synth_bounded(tts, voice_name: str, text: str, sr: int, where: str) -> np.ndarray:
+    limit = MAX_SEC_MIN + MAX_SEC_PER_CHAR * len(text)
+    for attempt, seed in enumerate((None, 1234567, 7654321)):
+        chunks: list[np.ndarray] = []
+        n = 0
+        overflow = False
+        kw = {"voice": voice_name} if seed is None else {"voice": voice_name, "seed": seed}
+        with tts.stream(text, **kw) as stream:
+            for chunk in stream:
+                c = np.asarray(chunk, dtype=np.float32).reshape(-1)
+                chunks.append(c)
+                n += len(c)
+                if n / sr > limit:
+                    overflow = True
+                    break
+        if not overflow:
+            return np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
+        log(f"    {where} : la voix ne s'arrête pas (> {limit:.0f} s pour {len(text)} caractères)" + (", nouvel essai" if attempt < 2 else ""))
+    log(f"    {where} : abandonnée, remplacée par un silence : « {text[:80]} »")
+    return np.zeros(int(0.5 * sr), np.float32)
+
+
 def generate_section(tts, voice_name: str, section: dict, dest_dir: Path) -> float:
     sr = tts.sample_rate
     parts: list[np.ndarray] = [np.zeros(int(LEAD_IN * sr), np.float32)]
@@ -147,11 +177,13 @@ def generate_section(tts, voice_name: str, section: dict, dest_dir: Path) -> flo
         if not SPEAKABLE.search(text):
             timings.append({"c": u["c"], "s": round(t, 3), "e": round(t, 3)})
             continue
-        wav = np.asarray(tts.synth(text, voice=voice_name), dtype=np.float32).reshape(-1)
+        wav = synth_bounded(tts, voice_name, text, sr, f"chapitre {section['index']}, phrase {k + 1}")
         d = len(wav) / sr
         timings.append({"c": u["c"], "s": round(t, 3), "e": round(t + d, 3)})
         parts.append(wav)
         t += d
+        if (k + 1) % 50 == 0:
+            log(f"    chapitre {section['index']} : {k + 1}/{len(section['units'])} phrases")
     parts.append(np.zeros(int(0.5 * sr), np.float32))
     audio = np.concatenate(parts)
     peak = float(np.max(np.abs(audio))) if len(audio) else 0
