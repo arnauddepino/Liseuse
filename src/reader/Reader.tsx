@@ -597,6 +597,12 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     const moved = locRef.current?.cfi !== l.cfi
     locRef.current = l
     setLoc(l)
+    // pour l'accueil : chapitre en cours et temps restant pour le finir
+    {
+      const sp = speed.current
+      const chapterMin = sp.secPerPage && l.pages ? ((l.pages - l.page) * sp.secPerPage) / 60 : undefined
+      KV.set(`readState:${bookId}`, { chapter: l.tocLabel, chapterMin, at: Date.now() })
+    }
     if (moved) {
       setSelection(null)
       setActiveAnn(null)

@@ -1,12 +1,15 @@
 import { useBackClose } from '../ui/backstack'
 import { Icon } from '../ui/Icon'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { Books, type BookRecord } from '../db'
+import { Books, KV, type BookRecord } from '../db'
 import { importBook, importMoonHighlights } from './importBook'
 import { SyncBadge, SyncDialog, useSyncStatus } from './SyncDialog'
 import { deleteForAll, getCatalog, getMe, remoteCover, setShared, syncNow, type CatalogEntry, type Me } from '../sync'
 
 type Sort = 'recent' | 'title' | 'author' | 'progress'
+
+/** Couleur stable d'une personne (pastille de l'onglet Famille). */
+const avatarColor = (name: string) => `hsl(${[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)} 38% 62%)`
 
 /**
  * Couverture du livre : celle de l'appareil si le fichier est ici, sinon celle du serveur
@@ -123,7 +126,115 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
   const showTabs = sync.configured && catalog.length > 0
   // version de la couverture du serveur, par livre (pour les livres dont le fichier n'est pas ici)
   const serverCover = useMemo(() => new Map(catalog.map((e) => [e.id, e.cover])), [catalog])
+  const current = useMemo(
+    () => books.filter((b) => b.lastReadAt && !b.finished).sort((a, b) => b.lastReadAt - a.lastReadAt)[0],
+    [books],
+  )
   const inFamily = showTabs && tab === 'family'
+  const [searchOpen, setSearchOpen] = useState(false)
+  useEffect(() => {
+    if (query) setSearchOpen(true)
+  }, [])
+
+  // Famille : regroupée par personne
+  const familyGroups = useMemo(() => {
+    const m = new Map<string, CatalogEntry[]>()
+    for (const e of family) {
+      const k = e.mine ? 'Toi' : e.ownerName || 'Famille'
+      m.set(k, [...(m.get(k) ?? []), e])
+    }
+    return [...m.entries()]
+  }, [family])
+
+  // Livre en cours : chapitre et temps restant, notés par le lecteur
+  const [heroState, setHeroState] = useState<{ chapter?: string; chapterMin?: number } | null>(null)
+  useEffect(() => {
+    if (!current) return setHeroState(null)
+    KV.get<{ chapter?: string; chapterMin?: number } | null>(`readState:${current.id}`, null).then(setHeroState)
+  }, [current?.id, current?.lastReadAt])
+  const heroLeft = (() => {
+    const m = heroState?.chapterMin
+    if (!m || !isFinite(m) || m <= 0) return ''
+    return m < 1 ? '1 min' : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h ${String(Math.round(m % 60)).padStart(2, '0')}`
+  })()
+
+  // Passer d'un onglet à l'autre : sélecteur, ou glissement horizontal sur la page
+  const body = useRef<HTMLDivElement>(null)
+  const switchTab = (t: 'mine' | 'family', dir?: 1 | -1) => {
+    if (t === tab) return
+    const el = body.current
+    setTab(t)
+    window.scrollTo({ top: 0 })
+    if (el && dir) {
+      el.style.transition = 'none'
+      el.style.transform = `translateX(${dir * 40}px)`
+      el.style.opacity = '0'
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          el.style.transition = 'transform .25s ease-out, opacity .25s ease-out'
+          el.style.transform = ''
+          el.style.opacity = ''
+        }),
+      )
+    }
+  }
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = body.current
+    const area = root.current
+    if (!el || !area || !showTabs) return
+    let start: { x: number; y: number } | null = null
+    let horizontal: boolean | null = null
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return (start = null)
+      const t = e.touches[0]
+      // les bords de l'écran appartiennent au geste retour d'Android
+      if (t.clientX < 24 || t.clientX > window.innerWidth - 24) return (start = null)
+      start = { x: t.clientX, y: t.clientY }
+      horizontal = null
+    }
+    const onMove = (e: TouchEvent) => {
+      if (!start) return
+      const t = e.touches[0]
+      const dx = t.clientX - start.x
+      const dy = t.clientY - start.y
+      if (horizontal === null && Math.hypot(dx, dy) > 10) horizontal = Math.abs(dx) > Math.abs(dy) * 1.5
+      if (!horizontal) return
+      const toward = dx < 0 ? 'family' : 'mine'
+      const can = toward !== tabRef.current
+      el.style.transition = 'none'
+      el.style.transform = `translateX(${can ? dx * 0.6 : dx * 0.15}px)`
+      el.style.opacity = can ? String(Math.max(0.3, 1 - Math.abs(dx) / 400)) : ''
+    }
+    const onEnd = (e: TouchEvent) => {
+      if (!start || !horizontal) return (start = null)
+      const dx = e.changedTouches[0].clientX - start.x
+      start = null
+      const toward = dx < 0 ? 'family' : 'mine'
+      if (Math.abs(dx) > 70 && toward !== tabRef.current) {
+        switchTabRef.current(toward, dx < 0 ? 1 : -1)
+      } else {
+        el.style.transition = 'transform .2s ease-out, opacity .2s ease-out'
+        el.style.transform = ''
+        el.style.opacity = ''
+      }
+    }
+    // toute la page sert de surface de glissement (sous la grille aussi), le contenu suit le doigt
+    area.addEventListener('touchstart', onStart, { passive: true })
+    area.addEventListener('touchmove', onMove, { passive: true })
+    area.addEventListener('touchend', onEnd, { passive: true })
+    area.addEventListener('touchcancel', onEnd, { passive: true })
+    return () => {
+      area.removeEventListener('touchstart', onStart)
+      area.removeEventListener('touchmove', onMove)
+      area.removeEventListener('touchend', onEnd)
+      area.removeEventListener('touchcancel', onEnd)
+    }
+  }, [showTabs])
+  const tabRef = useRef(tab)
+  tabRef.current = inFamily ? 'family' : 'mine'
+  const switchTabRef = useRef(switchTab)
+  switchTabRef.current = switchTab
 
   async function addFromFamily(e: CatalogEntry) {
     // un livre retiré plus tôt reprend sa progression ; sinon il commence au début
@@ -162,10 +273,6 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
     } else addFiles(list)
   }
 
-  const current = useMemo(
-    () => books.filter((b) => b.lastReadAt && !b.finished).sort((a, b) => b.lastReadAt - a.lastReadAt)[0],
-    [books],
-  )
 
   async function importMoon(files: File[], target?: BookRecord) {
     const lines: string[] = []
@@ -235,6 +342,7 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
 
   return (
     <div
+      ref={root}
       class={`library ${drag ? 'dragging' : ''}`}
       onDragOver={(e) => {
         e.preventDefault()
@@ -248,27 +356,23 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
       }}
     >
       <header class="lib-header">
-        <h1>
-          <img class="brand" src="./logo.svg" alt="" height="34" />
-          Bibliothèque
-        </h1>
-        <div class="lib-tools">
-          <input
-            class="lib-search"
-            type="search"
-            placeholder="Rechercher"
-            value={query}
-            onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
-          />
-          <select value={sort} onChange={(e) => setSort((e.target as HTMLSelectElement).value as Sort)}>
-            <option value="recent">Récents</option>
-            <option value="title">Titre</option>
-            <option value="author">Auteur</option>
-            <option value="progress">Progression</option>
-          </select>
-          <SyncBadge onClick={() => setSyncOpen(true)} />
-          <button class="btn-primary" onClick={() => input.current?.click()}>
-            <Icon name="plus" /> Importer
+        <div class="lib-top">
+          <img class="brand" src="./logo.svg" alt="" height="30" />
+          <h1>Bibliothèque</h1>
+          <button
+            class={`icon ${searchOpen ? 'on' : ''}`}
+            aria-label="Rechercher"
+            aria-expanded={searchOpen}
+            onClick={() => {
+              if (searchOpen) setQuery('')
+              setSearchOpen(!searchOpen)
+            }}
+          >
+            <Icon name={searchOpen ? 'x' : 'magnifying-glass'} />
+          </button>
+          <SyncBadge compact onClick={() => setSyncOpen(true)} />
+          <button class="icon lib-add" aria-label="Importer un livre" onClick={() => input.current?.click()}>
+            <Icon name="plus" />
           </button>
           <input
             ref={input}
@@ -283,109 +387,152 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
             }}
           />
         </div>
+        {searchOpen && (
+          <input
+            class="lib-search"
+            type="search"
+            placeholder="Titre, auteur…"
+            aria-label="Rechercher un livre"
+            autoFocus
+            value={query}
+            onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+          />
+        )}
+        {showTabs && (
+          <div class={`lib-seg ${inFamily ? 'fam' : ''}`} role="tablist">
+            <span class="lib-seg-pill" aria-hidden="true" />
+            <button role="tab" aria-selected={!inFamily} onClick={() => switchTab('mine')}>
+              Ma bibliothèque
+            </button>
+            <button role="tab" aria-selected={inFamily} onClick={() => switchTab('family')}>
+              Famille
+            </button>
+          </div>
+        )}
       </header>
 
-      {showTabs && (
-        <div class="lib-tabs" role="tablist">
-          <button role="tab" aria-selected={!inFamily} class={!inFamily ? 'on' : ''} onClick={() => setTab('mine')}>
-            Ma bibliothèque
-          </button>
-          <button role="tab" aria-selected={inFamily} class={inFamily ? 'on' : ''} onClick={() => setTab('family')}>
-            Famille{family.length ? ` (${family.length})` : ''}
-          </button>
-        </div>
-      )}
-
-      {inFamily ? (
-        family.length === 0 ? (
+      <div class="lib-body" ref={body}>
+        {inFamily ? (
+          family.length === 0 ? (
+            <div class="empty">
+              <p>{query ? 'Aucun livre de la famille ne correspond.' : 'Tu as déjà tous les livres partagés par la famille.'}</p>
+            </div>
+          ) : (
+            familyGroups.map(([owner, list]) => (
+              <section key={owner} class="lib-section">
+                <div class="lib-section-head">
+                  <span class="avatar" style={{ background: avatarColor(owner) }} aria-hidden="true">
+                    {owner.slice(0, 1).toUpperCase()}
+                  </span>
+                  <h2>{owner}</h2>
+                  <span class="muted small">
+                    {list.length} livre{list.length > 1 ? 's' : ''}
+                  </span>
+                </div>
+                <div class="grid">
+                  {list.map((e) => (
+                    <div class="book" key={e.id}>
+                      <button class="book-cover" onClick={() => setFamFor(e)} aria-label={`${e.title}, ${e.author} : ajouter à ma bibliothèque`}>
+                        <Cover book={e} remote={e.cover} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ))
+          )
+        ) : books.length === 0 ? (
           <div class="empty">
-            <p>{query ? 'Aucun livre de la famille ne correspond.' : 'Tu as déjà tous les livres partagés par la famille.'}</p>
-          </div>
-        ) : (
-          <div class="grid">
-            {family.map((e) => (
-              <div class="book" key={e.id}>
-                <button class="book-cover" onClick={() => setFamFor(e)} aria-label={`${e.title} : ajouter à ma bibliothèque`}>
-                  <Cover book={e} remote={e.cover} />
-                </button>
-                <button class="book-info" onClick={() => setFamFor(e)}>
-                  <div class="book-title">{e.title}</div>
-                  <div class="book-author">{e.author}</div>
-                  <div class="book-owner">{e.mine ? 'Ajouté par toi' : `Ajouté par ${e.ownerName}`}</div>
-                </button>
-              </div>
-            ))}
-          </div>
-        )
-      ) : null}
-
-      {!inFamily && current && !query && (
-        <button class="continue" onClick={() => onOpen(current.id)}>
-          <div class="continue-cover">
-            <Cover key={`${current.id}-${rev}`} book={current} remote={serverCover.get(current.id)} />
-          </div>
-          <div class="continue-text">
-            <div class="continue-label">Reprendre la lecture</div>
-            <div class="continue-title">{current.title}</div>
-            <div class="continue-meta">
-              {current.author} · {Math.round(current.progress * 100)} %
-            </div>
-            <div class="bar">
-              <div style={{ width: `${current.progress * 100}%` }} />
-            </div>
-          </div>
-        </button>
-      )}
-
-      {inFamily ? null : books.length === 0 ? (
-        <div class="empty">
-          <p class="empty-title">Commence ta bibliothèque</p>
-          <p>Ajoute un livre EPUB, PDF, MOBI, AZW3, FB2 ou CBZ, ou glisse-le ici.</p>
-          <p>
-            <button class="btn-primary" onClick={() => input.current?.click()}>
-              <Icon name="plus" /> Importer un livre
-            </button>
-          </p>
-          {showTabs && family.length > 0 && (
+            <p class="empty-title">Commence ta bibliothèque</p>
+            <p>Ajoute un livre EPUB, PDF, MOBI, AZW3, FB2 ou CBZ, ou glisse-le ici.</p>
             <p>
-              <button class="btn-primary" onClick={() => setTab('family')}>
-                Voir les {family.length} livre{family.length > 1 ? 's' : ''} de la famille
+              <button class="btn-primary" onClick={() => input.current?.click()}>
+                <Icon name="plus" /> Importer un livre
               </button>
             </p>
-          )}
-        </div>
-      ) : (
-        <div class="grid">
-          {shown.map((b) => (
-            <div class="book" key={b.id}>
-              <button
-                class={`book-cover ${local && !local.has(b.id) ? 'remote' : ''}`}
-                onClick={() => onOpen(b.id)}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  openMenu(b)
-                }}
-              >
-                <Cover key={`${b.id}-${rev}`} book={b} remote={serverCover.get(b.id)} />
-                {b.progress > 0 && (
-                  <div class="book-progress">
-                    <div style={{ width: `${b.progress * 100}%` }} />
+            {showTabs && family.length > 0 && (
+              <p>
+                <button class="btn-primary" onClick={() => switchTab('family')}>
+                  Voir les {family.length} livre{family.length > 1 ? 's' : ''} de la famille
+                </button>
+              </p>
+            )}
+          </div>
+        ) : (
+          <>
+            {current && !query && (
+              <section class="hero">
+                <button class="hero-cover" onClick={() => onOpen(current.id)} aria-label={`Continuer ${current.title}`}>
+                  <Cover key={`${current.id}-${rev}`} book={current} remote={serverCover.get(current.id)} />
+                </button>
+                <div class="hero-text">
+                  {heroState?.chapter && <div class="hero-chapter">{heroState.chapter}</div>}
+                  <div class="hero-title">{current.title}</div>
+                  <div class="hero-meta">
+                    {heroLeft ? `≈ ${heroLeft} pour finir le chapitre` : `${current.author} · ${Math.round(current.progress * 100)} %`}
                   </div>
-                )}
-                {b.finished && <span class="badge">Terminé</span>}
-                {local && !local.has(b.id) && <span class="badge badge-remote">Pas encore téléchargé</span>}
-              </button>
-              <button class="book-info" onClick={() => openMenu(b)} aria-label={`Options : ${b.title}`}>
-                <div class="book-title">{b.title}</div>
-                <div class="book-author">
-                  {b.author}
-                  {b.progress > 0 && !b.finished ? ` · ${Math.round(b.progress * 100)} %` : ''}
+                  <div class="bar">
+                    <div style={{ width: `${current.progress * 100}%` }} />
+                  </div>
+                  <button class="btn-primary hero-go" onClick={() => onOpen(current.id)}>
+                    <Icon name="play-fill" /> Continuer
+                  </button>
                 </div>
-              </button>
+              </section>
+            )}
+            <div class="lib-section-head">
+              <h2>{query ? `${shown.length} résultat${shown.length > 1 ? 's' : ''}` : `Ma bibliothèque · ${shown.length}`}</h2>
+              <label class="lib-sort">
+                <span class="sr-only">Trier par</span>
+                <select value={sort} onChange={(e) => setSort((e.target as HTMLSelectElement).value as Sort)}>
+                  <option value="recent">Récents</option>
+                  <option value="title">Titre</option>
+                  <option value="author">Auteur</option>
+                  <option value="progress">Progression</option>
+                </select>
+                <Icon name="caret-down" />
+              </label>
             </div>
-          ))}
-        </div>
-      )}
+            <div class="grid">
+              {shown.map((b) => (
+                <div class="book" key={b.id}>
+                  <button
+                    class={`book-cover ${local && !local.has(b.id) ? 'remote' : ''}`}
+                    onClick={() => onOpen(b.id)}
+                    aria-label={`${b.title}, ${b.author}`}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      openMenu(b)
+                    }}
+                  >
+                    <Cover key={`${b.id}-${rev}`} book={b} remote={serverCover.get(b.id)} />
+                    {local && !local.has(b.id) && <span class="badge badge-remote">À télécharger</span>}
+                  </button>
+                  <div class="book-foot">
+                    {b.finished || b.progress >= 0.995 ? (
+                      <span class="book-state done">
+                        <Icon name="check" /> Terminé
+                      </span>
+                    ) : b.progress > 0 ? (
+                      <>
+                        <span class="book-bar">
+                          <span style={{ width: `${b.progress * 100}%` }} />
+                        </span>
+                        <span class="book-state">{Math.round(b.progress * 100)} %</span>
+                      </>
+                    ) : (
+                      <span class="book-state">Nouveau</span>
+                    )}
+                    <button class="book-more" onClick={() => openMenu(b)} aria-label={`Options : ${b.title}`}>
+                      <Icon name="dots-three-vertical" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
 
       {busy && <div class="toast">{busy}</div>}
       {alertText && (
