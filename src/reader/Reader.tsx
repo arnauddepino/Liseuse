@@ -731,9 +731,81 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     }
     doc.addEventListener('pointerup', () => window.setTimeout(checkSelection, 20))
     doc.addEventListener('selectionchange', () => {
+      guardSelection()
       window.clearTimeout(selTimer)
       selTimer = window.setTimeout(checkSelection, 350)
     })
+
+    // Sélection qui « s'échappe » : quand le doigt passe sur un blanc (retrait de première ligne,
+    // espace entre paragraphes), Chrome Android rattache ce point à la fin du chapitre (le texte
+    // est mis en colonnes, une page n'en est qu'une). Une extrémité saute alors hors de l'écran
+    // pendant que l'autre ne bouge pas : on annule ce saut et on garde la dernière sélection
+    // correcte. « Tout sélectionner » (les deux extrémités bougent) n'est pas concerné.
+    type Ends = { an: Node; ao: number; fn: Node; fo: number }
+    let lastGood: Ends | null = null
+    let fixing = false
+    const onScreen = (node: Node, offset: number): boolean | null => {
+      const r = doc.createRange()
+      try {
+        r.setStart(node, offset)
+        r.setEnd(node, offset)
+        let rect: DOMRect | undefined = r.getClientRects()[0]
+        if (!rect && node.nodeType === Node.TEXT_NODE) {
+          const len = (node as Text).length
+          if (len) {
+            r.setStart(node, Math.max(0, Math.min(offset, len - 1)))
+            r.setEnd(node, Math.min(len, Math.max(offset, 1)))
+            rect = r.getClientRects()[0]
+          }
+        }
+        if (!rect || (!rect.width && !rect.height && !rect.left && !rect.top)) return null // inconnu
+        const fr = frameRect(doc)
+        const x = fr.left + rect.left
+        const y = fr.top + rect.top
+        return x > -8 && x < window.innerWidth + 8 && y > -8 && y < window.innerHeight + 8
+      } catch {
+        return null
+      }
+    }
+    const guardSelection = () => {
+      if (fixing) return
+      const sel = doc.getSelection()
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !sel.anchorNode || !sel.focusNode) {
+        lastGood = null
+        return
+      }
+      const cur: Ends = { an: sel.anchorNode, ao: sel.anchorOffset, fn: sel.focusNode, fo: sel.focusOffset }
+      const aIn = onScreen(cur.an, cur.ao)
+      const fIn = onScreen(cur.fn, cur.fo)
+      const fled = (aIn === false && fIn !== false) || (fIn === false && aIn !== false)
+      if (!fled) {
+        lastGood = cur
+        return
+      }
+      fixing = true
+      try {
+        if (lastGood) {
+          const kept = (n: Node, o: number) => (n === lastGood!.an && o === lastGood!.ao) || (n === lastGood!.fn && o === lastGood!.fo)
+          // une seule extrémité a bougé, et c'est elle qui est sortie de l'écran : on revient en arrière
+          if (kept(cur.an, cur.ao) || kept(cur.fn, cur.fo)) sel.setBaseAndExtent(lastGood.an, lastGood.ao, lastGood.fn, lastGood.fo)
+        } else {
+          // appui prolongé dans un blanc : on sélectionne le mot à l'extrémité restée à l'écran
+          const [n, o] = aIn === false ? [cur.fn, cur.fo] : [cur.an, cur.ao]
+          sel.collapse(n, o)
+          const m = sel as unknown as { modify?: (a: string, d: string, g: string) => void }
+          m.modify?.('move', 'forward', 'word')
+          m.modify?.('move', 'backward', 'word')
+          m.modify?.('extend', 'forward', 'word')
+          if (sel.isCollapsed) sel.removeAllRanges()
+          else lastGood = { an: sel.anchorNode!, ao: sel.anchorOffset, fn: sel.focusNode!, fo: sel.focusOffset }
+        }
+      } catch {
+        /* sélection impossible à rétablir : on laisse faire Chrome */
+      } finally {
+        // l'événement « selectionchange » de notre propre correction arrive après coup
+        window.setTimeout(() => (fixing = false), 0)
+      }
+    }
 
     // Tap : zones de l'écran
     doc.addEventListener('click', (ev: MouseEvent) => {
