@@ -453,6 +453,8 @@ export class Paginator extends HTMLElement {
     #pull = null
     #wheel = { acc: 0, t: 0 }
     static PULL = 110
+    // Lirr : défilement automatique (mode défilement), continu d'un chapitre à l'autre
+    #auto = null
     #lastVisibleRange
     constructor() {
         super()
@@ -841,6 +843,7 @@ export class Paginator extends HTMLElement {
             vx: 0, xy: 0,
         }
         this.#pull = this.scrolled && !this.#vertical ? { lastY: touch?.screenY, from: null, dir: 0, amount: 0 } : null
+        if (this.#auto) this.#auto.touching = true
     }
     #onTouchMove(e) {
         const state = this.#touchState
@@ -934,6 +937,10 @@ export class Paginator extends HTMLElement {
     }
     #onTouchEnd() {
         this.#touchScrolled = false
+        if (this.#auto) {
+            this.#auto.touching = false
+            this.#auto.pos = this.#container.scrollTop
+        }
         if (this.scrolled) return this.#endPull()
 
         // XXX: Firefox seems to report scale as 1... sometimes...?
@@ -1200,7 +1207,81 @@ export class Paginator extends HTMLElement {
     focusView() {
         this.#view.document.defaultView.focus()
     }
+    // ------------------------------------------------------------ Lirr : défilement automatique
+
+    get autoScrolling() {
+        return !!this.#auto
+    }
+    /** Démarre (ou reprend) le défilement automatique à `speed` pixels par seconde. */
+    startAutoScroll(speed) {
+        if (!this.scrolled || this.#vertical) return
+        if (this.#auto) {
+            this.#auto.speed = speed
+            this.#auto.paused = false
+            return
+        }
+        this.#auto = {
+            speed, paused: false, touching: false, switching: false,
+            pos: this.#container.scrollTop, last: 0, nextSave: 0, raf: 0,
+        }
+        this.#auto.raf = requestAnimationFrame(t => this.#autoFrame(t))
+    }
+    setAutoScrollSpeed(speed) {
+        if (this.#auto) this.#auto.speed = speed
+    }
+    pauseAutoScroll(paused) {
+        if (!this.#auto) return
+        this.#auto.paused = paused
+        this.#auto.pos = this.#container.scrollTop
+        if (paused) this.#afterScroll('scroll')
+    }
+    stopAutoScroll() {
+        if (!this.#auto) return
+        cancelAnimationFrame(this.#auto.raf)
+        this.#auto = null
+        if (this.#view) this.#afterScroll('scroll')
+    }
+    #autoFrame(t) {
+        const a = this.#auto
+        if (!a || !this.#view) return
+        a.raf = requestAnimationFrame(t2 => this.#autoFrame(t2))
+        const dt = a.last ? Math.min(0.1, (t - a.last) / 1000) : 0
+        a.last = t
+        if (a.paused || a.touching || a.switching || this.#locked || !this.scrolled) return
+        const c = this.#container
+        // le lecteur a fait défiler à la main : on repart de là
+        if (Math.abs(c.scrollTop - a.pos) > 3) a.pos = c.scrollTop
+        a.pos += a.speed * dt
+        c.scrollTop = a.pos
+        // le défilement ne s'arrête jamais : on enregistre la position régulièrement
+        if (t > a.nextSave) {
+            a.nextSave = t + 2000
+            this.#afterScroll('scroll')
+        }
+        if (this.#atScrollEnd()) this.#autoNextSection()
+    }
+    async #autoNextSection() {
+        const a = this.#auto
+        const next = this.#adjacentIndex(1)
+        if (next == null) {
+            this.stopAutoScroll()
+            this.dispatchEvent(new CustomEvent('autoscroll', { detail: { state: 'end' } }))
+            return
+        }
+        a.switching = true
+        await wait(900) // un instant sur la fin du chapitre
+        if (this.#auto !== a) return
+        await this.#goTo({ index: next, anchor: () => 0 })
+        await wait(700) // le temps de voir le titre du chapitre
+        if (this.#auto !== a) return
+        a.pos = this.#container.scrollTop
+        a.last = 0
+        a.switching = false
+    }
+
     destroy() {
+        if (this.#auto) cancelAnimationFrame(this.#auto.raf)
+        this.#auto = null
         this.#observer.unobserve(this)
         this.#view.destroy()
         this.#view = null

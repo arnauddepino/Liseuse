@@ -26,6 +26,8 @@ export interface ReaderSettings {
   maxWidth: number // px, largeur maximale d'une colonne
   columns: 'auto' | '1' | '2'
   flow: 'paginated' | 'scrolled'
+  /** défilement automatique : vitesse en lignes par minute */
+  autoScrollLpm: number
   animated: boolean
   brightness: number // 0.2 .. 1
   /** 0 = couleur du thème, 100 = blanc pur (thèmes sombres) ou noir pur (thèmes clairs) */
@@ -62,6 +64,7 @@ export const DEFAULTS: ReaderSettings = {
   maxWidth: 720,
   columns: 'auto',
   flow: 'paginated',
+  autoScrollLpm: 25,
   animated: true,
   brightness: 1,
   textContrast: 0,
