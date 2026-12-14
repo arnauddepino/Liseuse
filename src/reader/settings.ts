@@ -87,9 +87,9 @@ export const DEFAULTS: ReaderSettings = {
 export const THEMES: Record<ThemeId, { label: string; bg: string; fg: string; link: string; ui: string; dark: boolean }> = {
   day: { label: 'Jour', bg: '#FFFFFF', fg: '#1D1D1D', link: '#1F5FA8', ui: '#F3F2EF', dark: false },
   paper: { label: 'Papier', bg: '#EFEDE8', fg: '#262626', link: '#2F5E8E', ui: '#E4E1DA', dark: false },
-  sepia: { label: 'Sépia', bg: '#F5EDDC', fg: '#3A2E1F', link: '#8C5A14', ui: '#EADFC8', dark: false },
-  night: { label: 'Nuit', bg: '#1E1D1B', fg: '#CFC9BD', link: '#D9B26A', ui: '#2A2826', dark: true },
-  black: { label: 'Noir', bg: '#000000', fg: '#A9A49B', link: '#C8A35E', ui: '#111111', dark: true },
+  sepia: { label: 'Sépia', bg: '#F5EDDC', fg: '#3A2E1F', link: '#A84600', ui: '#EADFC8', dark: false },
+  night: { label: 'Nuit', bg: '#1E1D1B', fg: '#CFC9BD', link: '#FF8A3D', ui: '#2A2826', dark: true },
+  black: { label: 'Noir', bg: '#000000', fg: '#A9A49B', link: '#FF8A3D', ui: '#111111', dark: true },
 }
 
 /** Couleur du texte : celle du thème, rapprochée du blanc (ou du noir) selon le réglage Contraste. */

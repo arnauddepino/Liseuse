@@ -357,8 +357,10 @@ export function Library({ onOpen, justConnected }: { onOpen: (id: string) => voi
     >
       <header class="lib-header">
         <div class="lib-top">
-          <img class="brand" src="./logo.svg" alt="" height="30" />
-          <h1>Bibliothèque</h1>
+          <h1 class="wordmark">
+            <img class="on-light" src="./wordmark-light.svg" alt="Lirr" height="34" />
+            <img class="on-dark" src="./wordmark-dark.svg" alt="Lirr" height="34" />
+          </h1>
           <button
             class={`icon ${searchOpen ? 'on' : ''}`}
             aria-label="Rechercher"

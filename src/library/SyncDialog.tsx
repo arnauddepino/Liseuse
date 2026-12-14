@@ -264,7 +264,8 @@ export function SyncDialog({ onClose, justConnected }: { onClose: () => void; ju
     <div class="modal-back" onClick={onClose}>
       <div class="modal sync-modal" onClick={(e) => e.stopPropagation()}>
         <h3 class="with-brand">
-          <img class="brand" src="./logo.svg" alt="" height="28" />
+          <img class="brand on-light" src="./logo-light.svg" alt="" height="28" />
+          <img class="brand on-dark" src="./logo-dark.svg" alt="" height="28" />
           Synchronisation
         </h3>
         <p class="muted small">

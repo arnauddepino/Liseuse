@@ -3,14 +3,16 @@
   --book-fg: #3a2e1f;
   --book-ui: #eadfc8;
   --book-fg-2: #6b6050;
-  --accent: #82540f;
+  --accent: #a84600; /* orange Lirr assombri : texte et traits lisibles sur fond clair */
+  --accent-fill: #ff700f; /* orange Lirr : boutons, barres de progression */
+  --on-accent: #32170e; /* brun Lirr, sur l'orange */
   --danger: #a3221b;
   --radius: 12px;
   --font-ui: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color-scheme: light;
 }
 :root[data-dark='1'] {
-  --accent: #d9b26a;
+  --accent: #ff8a3d;
   --danger: #ff8a80;
   color-scheme: dark;
 }
@@ -32,7 +34,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .danger { color: var(--danger) !important; }
 
 .btn-primary {
-  background: var(--accent); color: var(--book-bg); border-radius: 999px; padding: 9px 18px; font-weight: 600;
+  background: var(--accent-fill); color: var(--on-accent); border-radius: 999px; padding: 9px 18px; font-weight: 600;
 }
 .btn-wide {
   display: block; width: calc(100% - 32px); margin: 16px; padding: 12px; border-radius: var(--radius);
@@ -49,7 +51,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .lib-top { display: flex; align-items: center; gap: 6px; }
 .lib-top h1 { flex: 1; min-width: 0; margin: 0 0 0 6px; font-family: Georgia, serif; font-weight: 600; font-size: 25px; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-top .icon.on { background: color-mix(in srgb, var(--book-fg) 10%, transparent); }
-.lib-add { background: var(--accent); color: var(--book-bg); font-size: 20px; }
+.lib-add { background: var(--accent-fill); color: var(--on-accent); font-size: 20px; }
 .lib-header h1 { font-family: Georgia, serif; font-weight: 600; font-size: 28px; margin: 0; }
 /* logo Lirr (version sans fond) à côté des titres */
 .lib-header h1, h3.with-brand { display: flex; align-items: center; gap: 10px; }
@@ -71,7 +73,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .continue-meta { font-size: 14px; color: var(--book-fg-2); }
 .continue-text { flex: 1; min-width: 0; }
 .bar { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--book-fg) 15%, transparent); margin-top: 8px; overflow: hidden; }
-.bar > div { height: 100%; background: var(--accent); }
+.bar > div { height: 100%; background: var(--accent-fill); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 22px 16px; }
 .book-cover {
   position: relative; display: block; width: 100%; aspect-ratio: 2/3; border-radius: 6px; overflow: hidden;
@@ -82,7 +84,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .cover-gen-title { font-family: Georgia, serif; font-size: 15px; font-weight: 600; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; }
 .cover-gen-author { font-size: 12px; opacity: 0.8; }
 .book-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgb(0 0 0 / 0.35); }
-.book-progress > div { height: 100%; background: #e8c16f; }
+.book-progress > div { height: 100%; background: var(--accent-fill); }
 .badge { position: absolute; top: 6px; right: 6px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; padding: 2px 7px; border-radius: 999px; }
 .book-info { margin-top: 7px; cursor: pointer; display: block; width: 100%; text-align: left; padding: 0; }
 .book-cover.remote > :is(.cover-img, .cover-gen) { opacity: 0.5; }
@@ -160,7 +162,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .pop-styles button, .pop-actions button, .chips button {
   padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, var(--book-fg) 7%, transparent);
 }
-.pop-styles button.on, .chips button.on { background: var(--accent); color: var(--book-bg); }
+.pop-styles button.on, .chips button.on { background: var(--accent-fill); color: var(--on-accent); }
 .pop-actions button { flex: 1; }
 .pop-note { white-space: pre-wrap; padding: 4px 4px 10px; font-style: italic; max-height: 80px; overflow: auto; }
 
@@ -226,14 +228,14 @@ input, select, textarea { font: inherit; color: inherit; }
 .stepper .val { min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
 .seg { display: flex; background: color-mix(in srgb, var(--book-fg) 7%, transparent); border-radius: 10px; padding: 2px; flex: none; }
 .seg button { padding: 6px 10px; border-radius: 8px; font-size: 13.5px; }
-.seg button.on { background: var(--accent); color: var(--book-bg); }
+.seg button.on { background: var(--accent-fill); color: var(--on-accent); }
 .themes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 8px 0 12px; }
 .theme { border-radius: 12px; padding: 10px 0 6px; font-family: Georgia, serif; font-size: 20px; border: 2px solid color-mix(in srgb, var(--book-fg) 15%, transparent); display: flex; flex-direction: column; align-items: center; }
 .theme small { font-family: var(--font-ui); font-size: 11px; margin-top: 2px; }
 .theme.on { border-color: var(--accent); }
 .fonts { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .fonts button { padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--book-fg) 7%, transparent); font-size: 15px; }
-.fonts button.on { background: var(--accent); color: var(--book-bg); }
+.fonts button.on { background: var(--accent-fill); color: var(--on-accent); }
 
 /* ------------------------------------------------------------------ synchronisation */
 .sync-badge { padding: 8px 12px; border-radius: 10px; font-size: 14px; background: color-mix(in srgb, var(--book-fg) 7%, transparent); }
@@ -251,14 +253,14 @@ input, select, textarea { font: inherit; color: inherit; }
 .listen-modal h3 { margin-top: 0; }
 .voice-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .voice { padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--book-fg) 7%, transparent); }
-.voice.on { background: var(--accent, #8B5A2B); color: #fff; }
+.voice.on { background: var(--accent-fill); color: var(--on-accent); }
 .voice small { opacity: 0.92; }
 .voice.more { font-style: italic; }
 .voice-play { display: inline-block; width: 1.1em; margin-right: 4px; font-size: 0.8em; opacity: 0.8; }
 .warn-text { color: var(--danger); }
 .gen-progress { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 .gen-progress .bar { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--book-fg) 12%, transparent); overflow: hidden; }
-.gen-progress .bar > div { height: 100%; background: var(--accent, #8B5A2B); transition: width 0.4s; }
+.gen-progress .bar > div { height: 100%; background: var(--accent-fill); transition: width 0.4s; }
 .listen-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 14px); z-index: 54; display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-radius: 18px; background: var(--book-ui); color: var(--book-fg); box-shadow: 0 4px 20px rgb(0 0 0 / 0.25); max-width: calc(100vw - 24px); }
 .listen-bar .play { font-size: 22px; }
 .listen-bar .rate { padding: 6px 10px; border-radius: 10px; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--book-fg) 7%, transparent); }
@@ -271,10 +273,10 @@ input, select, textarea { font: inherit; color: inherit; }
 /* Bibliothèque familiale */
 .lib-tabs { display: flex; gap: 6px; margin: 4px 0 16px; }
 .lib-tabs button { padding: 8px 16px; border-radius: 999px; background: color-mix(in srgb, var(--book-fg, #333) 8%, transparent); }
-.lib-tabs button.on { background: var(--accent, #8B5A2B); color: #fff; }
+.lib-tabs button.on { background: var(--accent-fill); color: var(--on-accent); }
 .book-owner { font-size: 11.5px; color: var(--book-fg-2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .check-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; font-weight: 600; cursor: pointer; }
-.check-row input { width: 20px; height: 20px; accent-color: var(--accent, #8B5A2B); }
+.check-row input { width: 20px; height: 20px; accent-color: var(--accent); }
 .family-admin { border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent); margin-top: 14px; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .family-admin h4 { margin: 0; }
 .person { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; }
@@ -326,7 +328,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .pop-actions.icons button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 4px; font-size: 12.5px; }
 .pop-actions.icons button .ico { font-size: 20px; }
 .toast.undo { display: flex; align-items: center; gap: 14px; pointer-events: auto; white-space: nowrap; }
-.toast.undo button { font-weight: 600; color: #E8C27A; padding: 8px 4px; }
+.toast.undo button { font-weight: 600; color: #ff8a3d; padding: 8px 4px; }
 
 /* Mode défilement : traction en butée de chapitre */
 .pull-hint {
@@ -342,7 +344,7 @@ input, select, textarea { font: inherit; color: inherit; }
   background: conic-gradient(var(--accent) calc(var(--p) * 360deg), color-mix(in srgb, var(--book-fg) 15%, transparent) 0);
 }
 .pull-in { width: 100%; height: 100%; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--book-ui); font-size: 16px; }
-.pull-hint.ready .pull-in { background: var(--accent); color: var(--book-bg); }
+.pull-hint.ready .pull-in { background: var(--accent-fill); color: var(--on-accent); }
 
 /* Défilement automatique */
 .auto-bar {
@@ -389,7 +391,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .library .grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 16px 12px; }
 .book-foot { display: flex; align-items: center; gap: 6px; height: 28px; margin-top: 4px; }
 .book-bar { flex: 1; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--book-fg) 15%, transparent); overflow: hidden; }
-.book-bar > span { display: block; height: 100%; background: var(--accent); }
+.book-bar > span { display: block; height: 100%; background: var(--accent-fill); }
 .book-state { flex: 1; font-size: 11.5px; color: var(--book-fg-2); white-space: nowrap; }
 .book-bar + .book-state { flex: none; }
 .book-state.done { color: #3d7a3a; display: flex; align-items: center; gap: 4px; }
@@ -397,3 +399,10 @@ input, select, textarea { font: inherit; color: inherit; }
 .book-more { position: relative; width: 24px; height: 28px; flex: none; display: grid; place-items: center; color: var(--book-fg-2); font-size: 16px; margin-right: -6px; }
 .book-more::after { content: ''; position: absolute; inset: -8px -10px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Logo et nom Lirr : version foncée sur thèmes clairs, version claire sur thèmes sombres */
+.on-dark { display: none !important; }
+:root[data-dark='1'] .on-dark { display: block !important; }
+:root[data-dark='1'] .on-light { display: none !important; }
+.lib-top h1.wordmark { flex: 1; margin: 0 0 0 2px; display: flex; align-items: center; }
+.lib-top h1.wordmark img { height: 34px; width: auto; }
