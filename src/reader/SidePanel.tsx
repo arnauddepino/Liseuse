@@ -1,4 +1,5 @@
 import { Icon } from '../ui/Icon'
+import { Dock, Tabs } from '../ui/controls'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { View } from '../foliate/view.js'
 import type { AnnotationRecord } from '../db'
@@ -58,36 +59,19 @@ export function SidePanel(props: {
   onClose: () => void
 }) {
   const { tab, view, loc } = props
+  // panneau accroché au-dessus de la barre d'outils : Sommaire et Notes en sont des onglets,
+  // la recherche s'ouvre depuis la barre du haut
   return (
-    <>
-      <div class="panel-back" onClick={props.onClose} />
-      <aside class="panel">
-        <div class="panel-tabs">
-          <button class={tab === 'toc' ? 'on' : ''} onClick={() => props.setTab('toc')}>
-            Sommaire
-          </button>
-          <button class={tab === 'notes' ? 'on' : ''} onClick={() => props.setTab('notes')}>
-            Notes
-          </button>
-          <button class={tab === 'search' ? 'on' : ''} onClick={() => props.setTab('search')}>
-            Recherche
-          </button>
-        </div>
-        <div class="panel-body">
-          {tab === 'toc' && <Toc view={view} loc={loc} onGo={props.onGo} />}
-          {tab === 'notes' && (
-            <Notes
-              anns={props.anns}
-              title={props.title}
-              onGo={props.onGo}
-              onEditNote={props.onEditNote}
-              onDelete={props.onDelete}
-            />
-          )}
-          {tab === 'search' && <Search view={view} seed={props.searchSeed} onGo={props.onGo} />}
-        </div>
-      </aside>
-    </>
+    <Dock label={tab === 'toc' ? 'Sommaire' : tab === 'notes' ? 'Notes' : 'Recherche'} class="tall">
+      {tab === 'toc' && <h3 class="dock-title">Sommaire</h3>}
+      <div class="dock-body flush">
+        {tab === 'toc' && <Toc view={view} loc={loc} onGo={props.onGo} />}
+        {tab === 'notes' && (
+          <Notes anns={props.anns} title={props.title} onGo={props.onGo} onEditNote={props.onEditNote} onDelete={props.onDelete} />
+        )}
+        {tab === 'search' && <Search view={view} seed={props.searchSeed} onGo={props.onGo} />}
+      </div>
+    </Dock>
   )
 }
 
@@ -123,38 +107,23 @@ function Notes(props: {
   onEditNote: (a: AnnotationRecord) => void
   onDelete: (a: AnnotationRecord) => void
 }) {
-  const [filter, setFilter] = useState<'all' | 'highlight' | 'note' | 'bookmark'>('all')
-  const list = useMemo(
-    () =>
-      props.anns
-        .filter((a) =>
-          filter === 'all'
-            ? true
-            : filter === 'bookmark'
-              ? a.kind === 'bookmark'
-              : filter === 'note'
-                ? a.kind === 'highlight' && !!a.note
-                : a.kind === 'highlight',
-        )
-        .sort((a, b) => a.progress - b.progress),
-    [props.anns, filter],
-  )
+  type Filter = 'highlight' | 'note' | 'bookmark'
+  const [filter, setFilter] = useState<Filter>('highlight')
+  const match = (a: AnnotationRecord, f: Filter) =>
+    f === 'bookmark' ? a.kind === 'bookmark' : f === 'note' ? a.kind === 'highlight' && !!a.note : a.kind === 'highlight'
+  const count = (f: Filter) => props.anns.filter((a) => match(a, f)).length
+  const list = useMemo(() => props.anns.filter((a) => match(a, filter)).sort((a, b) => a.progress - b.progress), [props.anns, filter])
   return (
     <div>
-      <div class="chips">
-        {(
-          [
-            ['all', 'Tout'],
-            ['highlight', 'Surlignages'],
-            ['note', 'Notes'],
-            ['bookmark', 'Signets'],
-          ] as const
-        ).map(([id, label]) => (
-          <button key={id} class={filter === id ? 'on' : ''} onClick={() => setFilter(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        value={filter}
+        onChange={setFilter}
+        options={[
+          ['highlight', `Surlignages ${count('highlight')}`],
+          ['note', `Notes ${count('note')}`],
+          ['bookmark', `Signets ${count('bookmark')}`],
+        ]}
+      />
       {list.length === 0 ? (
         <p class="muted pad">
           Rien pour l'instant. Sélectionne du texte pour surligner, ou touche <Icon name="bookmark-simple" /> pour poser un signet.
