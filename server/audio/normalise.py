@@ -79,7 +79,57 @@ SIMPLE: list[tuple[str, str]] = [
 DIVISIONS = r"(?:chapitre|tome|livre|acte|partie|volume|scène|chant|titre|section|annexe|article)s?"
 
 
-def normaliser(t: str) -> str:
+# --------------------------------------------------------------------------- liaisons
+# Phonon fait seul les liaisons obligatoires (« quand un », « ils ont », « dix ans ») : les
+# réécrire casse l'intonation. Il se trompe seulement sur les exceptions (h aspiré, « onze »),
+# et cela dépend de la voix (testé à l'oreille, déc. 2026). Chez une voix qui lie déjà juste,
+# « lé » et « dé » dégradent l'intonation : chaque règle n'est active que pour les voix fautives.
+
+# Mots à h aspiré courants (pas de liaison devant : « les / héros »). Formes listées en entier,
+# car un préfixe attraperait des mots à h muet (« héroïne », « honneur », « horloge »).
+H_ASPIRE = """
+hache haches hachis hachoir haie haies haillon haillons haine haines haineux haineuse hall halls
+halle halles halo halos halte haltes hamac hamacs hamburger hamburgers hameau hameaux hamster
+hamsters hanche hanches handball handicap handicaps hangar hangars hanneton hannetons harangue
+harangues hardi hardis hardie hardies hareng harengs haricot haricots harnais harpe harpes
+harpon harpons hasard hasards hâte hausse hausses haut hauts haute hautes hautbois hauteur
+hauteurs havre havres hennissement hennissements hérisson hérissons hernie hernies héron hérons
+héros herse herses hêtre hêtres heurt heurts hibou hiboux hideux hideuse hideuses hippie hippies
+hobby hobbies hockey homard homards honte hontes honteux honteuse honteuses hoquet hoquets
+horde hordes hors hotte hottes houblon houblons houle houles housse housses houx hublot hublots
+huche huches huguenot huguenots huit huitième huitièmes hurlement hurlements hutte huttes
+hollandais hollandaise hollandaises hongrois hongroise hongroises
+""".split()
+_H = "|".join(sorted(H_ASPIRE, key=len, reverse=True))
+
+# Règles, chacune avec la réécriture validée à l'écoute
+LIAISONS = {
+    # « Les héros » en début de phrase -> « Lé héros » (en milieu de phrase, la voix s'en sort)
+    "les-h-debut": (rf"^([\s«“\"'(—–-]*)Les\s+(?=(?:{_H})\b)", r"\1Lé "),
+    # « des haricots » -> « dé haricots »
+    "des-h": (rf"\b([Dd])es\s+(?=(?:{_H})\b)", r"\1é "),
+    # « les onze » -> « lé onze »
+    "les-onze": (r"\b([Ll])es\s+(?=onzes?\b|onzièmes?\b)", r"\1é "),
+}
+
+# Règles actives par voix, d'après les tests (les autres voix lient correctement d'elles-mêmes)
+VOIX_LIAISONS: dict[str, set[str]] = {
+    "Hélène": {"les-h-debut", "des-h", "les-onze"},
+    "Jules": {"les-h-debut"},
+    "Tiphaine": {"les-onze"},
+    "Ninon": {"les-onze"},
+    "Orianne": {"les-onze"},
+}
+
+
+def liaisons(t: str, voix: str | None) -> str:
+    for nom in sorted(VOIX_LIAISONS.get(voix or "", ())):
+        motif, rempl = LIAISONS[nom]
+        t = re.sub(motif, rempl, t, flags=0 if nom == "les-h-debut" else re.I)
+    return t
+
+
+def normaliser(t: str, voix: str | None = None) -> str:
     fin = t.rstrip()[-1:] if t.strip() else ""
     for motif, rempl in SIMPLE:
         t = re.sub(motif, rempl, t)
@@ -102,6 +152,7 @@ def normaliser(t: str) -> str:
     # Années et nombres à quatre chiffres : « 1802 » -> « mille huit cent deux »
     t = re.sub(r"(?<![\d,.   ]\d)(?<![\d,.])\b(\d{4})\b(?![,.]\d|\s\d{3}\b)",
                lambda m: _cardinal(int(m.group(1))), t)
+    t = liaisons(t, voix)
     t = re.sub(r"\s+", " ", t).strip()
     # un point d'abréviation qui servait aussi de point final : on garde la fin de phrase
     if fin in ".!?…" and fin and t and t[-1] not in ".!?…":

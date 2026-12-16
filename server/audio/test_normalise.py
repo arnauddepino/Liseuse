@@ -37,5 +37,22 @@ class Normalisation(unittest.TestCase):
             self.assertEqual(normaliser(src), src)
 
 
+    def test_liaisons_par_voix(self):
+        # Hélène : les trois règles
+        self.assertEqual(normaliser("Les héros sont fatigués.", "Hélène"), "Lé héros sont fatigués.")
+        self.assertEqual(normaliser("Il mange des haricots verts.", "Hélène"), "Il mange dé haricots verts.")
+        self.assertEqual(normaliser("Les onze joueurs sont prêts.", "Hélène"), "Lé onze joueurs sont prêts.")
+        # en milieu de phrase, « les héros » est bien lu : pas de réécriture
+        self.assertEqual(normaliser("Il regarde les héros du film.", "Hélène"), "Il regarde les héros du film.")
+        # h muet : rien ne change (« héroïnes », « honneurs »)
+        self.assertEqual(normaliser("Des héroïnes et des honneurs.", "Hélène"), "Des héroïnes et des honneurs.")
+        # Jules : seulement « Les » + h aspiré en début de phrase
+        self.assertEqual(normaliser("Les onze joueurs sont prêts.", "Jules"), "Les onze joueurs sont prêts.")
+        self.assertEqual(normaliser("— Les hiboux hululent.", "Jules"), "— Lé hiboux hululent.")
+        # voix qui lient juste (Lilou…) ou voix inconnue : texte inchangé, l'intonation reste intacte
+        for t in ("Les héros sont fatigués.", "Il mange des haricots verts.", "Les onze joueurs sont prêts."):
+            self.assertEqual(normaliser(t, "Lilou"), t)
+            self.assertEqual(normaliser(t), t)
+
 if __name__ == "__main__":
     unittest.main()
