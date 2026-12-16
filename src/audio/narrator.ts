@@ -64,12 +64,13 @@ export async function audioStatus(bookId: string): Promise<AudioStatus> {
   return ((await r.json()) as { voices: AudioStatus }).voices
 }
 
-export async function requestAudio(bookId: string, voice: string, start: number, sections: SectionUnits[]) {
+/** Demande l'audio d'un livre ; `regenerate` (administrateur) efface l'existant et refait tout. */
+export async function requestAudio(bookId: string, voice: string, start: number, sections: SectionUnits[], regenerate = false) {
   const cfg = await requireConfig()
   await call(cfg, `/api/audio/${bookId}/${voice}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ start, sections }),
+    body: JSON.stringify({ start, sections, ...(regenerate ? { regenerate: true } : {}) }),
   })
   await KV.set(`audioVoice:${bookId}`, voice)
 }

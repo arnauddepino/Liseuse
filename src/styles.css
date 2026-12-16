@@ -406,3 +406,7 @@ input, select, textarea { font: inherit; color: inherit; }
 :root[data-dark='1'] .on-light { display: none !important; }
 .lib-top h1.wordmark { flex: 1; margin: 0 0 0 2px; display: flex; align-items: center; }
 .lib-top h1.wordmark img { height: 34px; width: auto; }
+
+/* Écouter : régénération (administrateur) */
+.regen-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--book-fg) 15%, transparent); }
+.regen-box p { margin: 0 0 8px; }

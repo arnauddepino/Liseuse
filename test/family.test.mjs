@@ -176,3 +176,25 @@ test('essais au hasard bloqués', async () => {
   for (let i = 0; i < 25; i++) last = (await fetch(`${URL_}/api/redeem`, { method: 'POST', body: JSON.stringify({ code: `ZZZZ${i}` }) })).status
   assert.equal(last, 429)
 })
+
+test("régénérer l'audio : réservé à l'administrateur, un membre ne peut jamais effacer l'audio", async () => {
+  const BOOK = '00000000000000ab'
+  const { key: marie } = await (await call(ADMIN, '/api/users', { name: 'Marie2' })).json()
+  await sync(ADMIN, { books: [rec(BOOK)] }) // livre de l'administrateur, partagé avec la famille
+  const sections = [0, 1].map((index) => ({ index, units: [{ c: `c${index}`, t: `Phrase ${index}.` }] }))
+  const jobOf = () => JSON.parse(readFileSync(join(DATA, 'audio', BOOK, 'helene', 'job.json'), 'utf8'))
+  assert.equal((await call(ADMIN, `/api/audio/${BOOK}/helene`, { start: 0, sections })).status, 202)
+  const first = jobOf().createdAt
+  await new Promise((r) => setTimeout(r, 5))
+
+  // un membre ne peut pas demander la régénération
+  assert.equal((await call(marie, `/api/audio/${BOOK}/helene`, { start: 0, sections, regenerate: true })).status, 403)
+  // ni remplacer l'audio en envoyant un autre texte (autre version de l'appli) : la demande en place est gardée
+  assert.equal((await call(marie, `/api/audio/${BOOK}/helene`, { start: 0, sections: sections.slice(0, 1) })).status, 202)
+  assert.equal(jobOf().createdAt, first)
+  assert.equal(jobOf().sections.length, 2)
+
+  // l'administrateur régénère, même avec un texte identique : nouvelle demande, le générateur repart de zéro
+  assert.equal((await call(ADMIN, `/api/audio/${BOOK}/helene`, { start: 0, sections, regenerate: true })).status, 202)
+  assert.notEqual(jobOf().createdAt, first)
+})
