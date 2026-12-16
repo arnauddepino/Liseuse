@@ -129,8 +129,72 @@ def liaisons(t: str, voix: str | None) -> str:
     return t
 
 
+# --------------------------------------------------------------------------- homographes
+# Mots en -ent qui sont aussi un verbe au pluriel : « le couvent » / « elles couvent ». Phonon lit
+# toujours la forme en « -an » ; un analyseur grammatical (spaCy, même le grand modèle) se trompe
+# sur ces verbes rares. Des règles de grammaire suffisent : quand c'est le verbe, on envoie
+# « couve », « excelle »… qui se prononcent exactement comme le verbe.
+HOMOGRAPHES_ENT = {
+    "affluent", "coïncident", "confluent", "content", "convergent", "couvent", "divergent",
+    "émergent", "équivalent", "évident", "excellent", "expédient", "ferment", "influent",
+    "négligent", "parent", "président", "résident", "somnolent", "violent",
+}
+SUJETS = {"ils", "elles", "qui"}
+CLITIQUES = {"se", "s'", "s’", "ne", "n'", "n’", "y"}
+DET_PLURIEL = {"les", "des", "ces", "mes", "tes", "ses", "nos", "vos", "leurs", "plusieurs",
+               "quelques", "certains", "certaines", "deux", "trois", "quatre", "tous", "toutes",
+               "nombreux", "nombreuses", "autres"}
+DETERMINANTS = DET_PLURIEL | {"le", "la", "l'", "l’", "un", "une", "du", "leur", "son", "sa",
+                              "ce", "cet", "cette", "mon", "ma", "ton", "ta", "notre", "votre"}
+# mots outils : jamais un nom juste avant le verbe
+OUTILS = DETERMINANTS | SUJETS | CLITIQUES | {
+    "il", "elle", "on", "je", "tu", "nous", "vous", "et", "ou", "mais", "donc", "or", "ni", "car",
+    "de", "d'", "d’", "à", "au", "aux", "en", "dans", "par", "pour", "sur", "sous", "avec", "sans",
+    "très", "plus", "moins", "si", "aussi", "bien", "mal", "trop", "est", "sont", "était", "c'est",
+    "que", "qu'", "dont", "où", "pas", "point", "comme", "tout", "toute", "fort", "assez", "peu",
+}
+_MOT = re.compile(r"[\wÀ-ÖØ-öø-ÿœŒæÆ]+['’]?|[^\s\w]")
+
+
+def _est_verbe(toks: list[str], i: int) -> bool:
+    avant = toks[i - 1].lower() if i > 0 else ""
+    apres = toks[i + 1].lower() if i + 1 < len(toks) else ""
+    if avant in SUJETS or avant in CLITIQUES:
+        return True
+    # « ils les président » : « les » + forme sans s ne peut pas être un déterminant + nom
+    if avant == "les":
+        return True
+    if not avant or avant in OUTILS or not avant[0].isalpha():
+        return False
+    # nom pluriel juste avant (un adjectif s'accorderait : « élèves excellents »)
+    if avant[-1] in "sxz":
+        for k in range(i - 2, max(-1, i - 4), -1):
+            w = toks[k].lower()
+            if w in DET_PLURIEL:
+                return True
+            if w in DETERMINANTS or not w[0].isalpha():
+                break
+    # nom + mot + déterminant : « du couvent couvent leurs œufs »
+    return apres in DETERMINANTS
+
+
+def homographes(t: str) -> str:
+    toks = _MOT.findall(t)
+    if not any(w.lower() in HOMOGRAPHES_ENT for w in toks):
+        return t
+    out, pos = [], 0
+    for i, w in enumerate(toks):
+        j = t.index(w, pos)
+        out.append(t[pos:j])
+        out.append(w[:-2] if w.lower() in HOMOGRAPHES_ENT and _est_verbe(toks, i) else w)
+        pos = j + len(w)
+    out.append(t[pos:])
+    return "".join(out)
+
+
 def normaliser(t: str, voix: str | None = None) -> str:
     fin = t.rstrip()[-1:] if t.strip() else ""
+    t = homographes(t)
     for motif, rempl in SIMPLE:
         t = re.sub(motif, rempl, t)
 

@@ -54,5 +54,22 @@ class Normalisation(unittest.TestCase):
             self.assertEqual(normaliser(t, "Lilou"), t)
             self.assertEqual(normaliser(t), t)
 
+    def test_homographes(self):
+        verbes = {
+            "Les poules du couvent couvent leurs œufs.": "Les poules du couvent couve leurs œufs.",
+            "Ces élèves excellent en latin.": "Ces élèves excelle en latin.",
+            "Ils président la séance.": "Ils préside la séance.",
+            "Les pays émergent.": "Les pays émerge.",
+            "Ils ne président jamais.": "Ils ne préside jamais.",
+            "Ils se parent de bijoux.": "Ils se pare de bijoux.",
+        }
+        for src, attendu in verbes.items():
+            self.assertEqual(normaliser(src), attendu)
+        for src in ("C'est un excellent signe.", "Le président parle.", "Un orage violent éclata.",
+                    "Les sœurs du couvent prient.", "Il est content.", "Il agit en président.",
+                    "Un repas excellent pour la santé.", "Le président du couvent les reçoit."):
+            self.assertEqual(normaliser(src), src)
+
+
 if __name__ == "__main__":
     unittest.main()
