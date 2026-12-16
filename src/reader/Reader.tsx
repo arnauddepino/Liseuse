@@ -16,13 +16,19 @@ import {
   THEMES,
   applyThemeVars,
   bookCSS,
+  loadBookStyle,
   loadSettings,
+  pickBookStyle,
+  saveBookStyle,
   saveSettings,
+  type BookStyle,
   type ReaderSettings,
   type TapAction,
 } from './settings'
-import { SettingsSheet } from './SettingsSheet'
+import { TextPanel } from './TextPanel'
+import { PlusPanel } from './PlusPanel'
 import { SidePanel, type PanelTab } from './SidePanel'
+import type { IconName } from '../ui/icons'
 import { AnnotationPopup, NoteEditor, SelectionPopup, type Selection } from './Popups'
 
 export interface Loc {
@@ -51,6 +57,18 @@ const ACCIDENTAL_SELECTION_MS = 800
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 
+/** Panneau ouvert au-dessus de la barre d'outils du bas. */
+type DockId = PanelTab | 'texte' | 'ecoute' | 'plus'
+
+/** Barre d'outils du bas : une icône par intention. */
+const TOOLS: { id: DockId; label: string; icon: IconName | 'Aa' }[] = [
+  { id: 'toc', label: 'Sommaire', icon: 'list-bullets' },
+  { id: 'notes', label: 'Notes', icon: 'note-pencil' },
+  { id: 'texte', label: 'Texte', icon: 'Aa' },
+  { id: 'ecoute', label: 'Écouter', icon: 'headphones' },
+  { id: 'plus', label: 'Plus', icon: 'dots-three' },
+]
+
 const fmtMinutes = (min: number) => {
   if (!isFinite(min) || min <= 0) return ''
   if (min < 1) return '< 1 min'
@@ -70,6 +88,10 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const [autoBar, setAutoBar] = useState(false)
   const autoBarTimer = useRef<number>()
   const settingsRef = useRef<ReaderSettings | null>(null)
+  // réglages communs à tous les livres, et réglages de texte propres à ce livre (s'il en a)
+  const globalRef = useRef<ReaderSettings | null>(null)
+  const bookStyleRef = useRef<BookStyle | null>(null)
+  const [bookOnly, setBookOnly] = useState(false)
   const [record, setRecord] = useState<BookRecord | null>(null)
   const [loc, setLoc] = useState<Loc | null>(null)
   const locRef = useRef<Loc | null>(null)
@@ -77,9 +99,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const [missing, setMissing] = useState(false) // fichier du livre pas encore sur cet appareil
   const [attempt, setAttempt] = useState(0)
   const [chrome, setChrome] = useState(false)
-  const [panel, setPanel] = useState<PanelTab | null>(null)
-  const [sheet, setSheet] = useState(false)
-  const [listenOpen, setListenOpen] = useState(false)
+  const [dock, setDock] = useState<DockId | null>(null)
   const [coverUrl, setCoverUrl] = useState<string | null>(null)
   // livre converti depuis un PDF : l'original s'affiche page par page
   const [hasOriginal, setHasOriginal] = useState(false)
@@ -109,9 +129,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   // retour Android : ferme d'abord le panneau ouvert, puis le menu, avant de quitter le livre
   useBackClose(!!auto, () => stopAuto())
   useBackClose(chrome, () => setChrome(false))
-  useBackClose(!!panel, () => setPanel(null))
-  useBackClose(sheet, () => setSheet(false))
-  useBackClose(listenOpen, () => setListenOpen(false))
+  useBackClose(!!dock, () => setDock(null))
   useBackClose(!!pdfOpen, () => setPdfOpen(null))
   useBackClose(!!activeAnn, () => setActiveAnn(null))
   useBackClose(!!noteEdit, () => setNoteEdit(null))
@@ -144,14 +162,53 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     view.style.setProperty('--overlayer-highlight-blend-mode', theme.dark ? 'screen' : 'multiply')
   }, [])
 
+  /**
+   * Enregistre les réglages affichés : ceux du texte vont au livre s'il garde les siens
+   * (« Uniquement pour ce livre »), tout le reste aux réglages communs.
+   */
+  const persist = useCallback(
+    (s: ReaderSettings) => {
+      const bs = bookStyleRef.current
+      let global = s
+      if (bs) {
+        const own = pickBookStyle(s)
+        bookStyleRef.current = own
+        saveBookStyle(bookId, own)
+        global = { ...s, ...pickBookStyle(globalRef.current ?? s) }
+      }
+      globalRef.current = global
+      saveSettings(global)
+    },
+    [bookId],
+  )
+
   const setSettings = useCallback(
     (s: ReaderSettings) => {
       settingsRef.current = s
       setSettingsState(s)
-      saveSettings(s)
+      persist(s)
       applySettings(s)
     },
-    [applySettings],
+    [applySettings, persist],
+  )
+
+  const toggleBookOnly = useCallback(
+    (on: boolean) => {
+      const cur = settingsRef.current
+      if (!cur) return
+      setBookOnly(on)
+      if (on) {
+        const own = pickBookStyle(cur)
+        bookStyleRef.current = own
+        saveBookStyle(bookId, own)
+        return
+      }
+      // retour aux réglages communs : le livre reprend leur police, leur taille, etc.
+      bookStyleRef.current = null
+      saveBookStyle(bookId, null)
+      setSettings({ ...cur, ...pickBookStyle(globalRef.current ?? cur) })
+    },
+    [bookId, setSettings],
   )
 
   // ------------------------------------------------------------------ navigation
@@ -183,8 +240,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     const s = settingsRef.current
     if (!view?.renderer || !s) return
     setChrome(false)
-    setPanel(null)
-    setSheet(false)
+    setDock(null)
     const st = { paused: false }
     autoRef.current = st
     setAuto(st)
@@ -226,7 +282,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     const next = { ...s, autoScrollLpm: Math.round(clamp(lpm, 2, 200)) }
     settingsRef.current = next
     setSettingsState(next)
-    saveSettings(next)
+    persist(next)
     ;(viewRef.current?.renderer as any)?.setAutoScrollSpeed?.(autoSpeed(next))
     if (!autoRef.current?.paused) showAutoBar()
   }
@@ -237,10 +293,9 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     (x: number) => {
       const s = settingsRef.current
       if (!s) return
-      if (chromeRef.current || panelRef.current || sheetRef.current) {
+      if (chromeRef.current || dockRef.current) {
         setChrome(false)
-        setPanel(null)
-        setSheet(false)
+        setDock(null)
         return
       }
       // défilement automatique : un appui met en pause ou relance, et montre les réglages
@@ -265,11 +320,9 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   )
 
   const chromeRef = useRef(false)
-  const panelRef = useRef<PanelTab | null>(null)
-  const sheetRef = useRef(false)
+  const dockRef = useRef<DockId | null>(null)
   chromeRef.current = chrome
-  panelRef.current = panel
-  sheetRef.current = sheet
+  dockRef.current = dock
 
   const goTo = useCallback((target: unknown) => {
     userMoved.current = true
@@ -288,7 +341,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     }
   }, [bookId])
 
-  const onUnit = useCallback(async (u: AudioUnitTiming | null, section: number | null) => {
+  const onUnit = useCallback(async (u: AudioUnitTiming | null, section: number | null, follow = true) => {
     const v = viewRef.current
     if (!v) return
     const prev = ttsCfi.current
@@ -308,6 +361,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
         const endCfi = v.getCFI(section, end)
         visible = CFI.compare(u.c, l.cfi) >= 0 && CFI.compare(u.c, endCfi) <= 0
       }
+      // « Suivre le texte » désactivé : la phrase est surlignée, mais la page ne bouge pas
+      if (!visible && !follow) return
       if (!visible) {
         const target = await v.resolveNavigation(u.c)
         if (target) await v.renderer.goTo(target)
@@ -460,7 +515,12 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     let cancelled = false
     let view: View | null = null
     ;(async () => {
-      const s = await loadSettings()
+      const g = await loadSettings()
+      const own = await loadBookStyle(bookId)
+      globalRef.current = g
+      bookStyleRef.current = own
+      setBookOnly(!!own)
+      const s = own ? { ...g, ...own } : g
       settingsRef.current = s
       setSettingsState(s)
       applySettings(s)
@@ -869,7 +929,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
         if (bright?.active) {
           ev.stopImmediatePropagation()
           ignoreTapUntil.current = Date.now() + 400
-          saveSettings(settingsRef.current!)
+          persist(settingsRef.current!)
           window.setTimeout(() => setBrightnessHint(null), 600)
         }
         bright = null
@@ -945,9 +1005,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           if (autoRef.current) stopAuto()
           setActiveAnn(null)
           setChrome(false)
-          setPanel(null)
-          setSheet(false)
-          setListenOpen(false)
+          setDock(null)
           setSelection(null)
           e.preventDefault()
           return
@@ -1136,62 +1194,51 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
         </>
       )}
 
-      {chrome && s && (
-        <>
-          <div class="chrome-top">
-            <button class="icon" onClick={onClose} title="Bibliothèque">
-              <Icon name="arrow-left" />
-            </button>
-            <div class="chrome-title">
-              <div>{record?.title}</div>
-              <small>
-                {loc?.tocLabel}
-                {hasOriginal && pageSpan(loc?.range) ? ` · p. ${pageSpan(loc?.range)}` : ''}
-              </small>
-            </div>
-            {hasOriginal && (
-              <button
-                class="icon"
-                title="Page d'origine (PDF)"
-                onClick={async () => {
-                  const b = viewRef.current?.book
-                  if (!b) return
-                  const here = pageAt(locRef.current?.range)
-                  const labels = await pageLabels(b as never)
-                  setChrome(false)
-                  setPdfOpen({ start: here?.index ?? 0, labels })
-                }}
-              >
-                <Icon name="file-text" />
-              </button>
-            )}
+      {chrome && s && !dock && (
+        <div class="chrome-top">
+          <button class="icon" onClick={onClose} title="Bibliothèque">
+            <Icon name="arrow-left" />
+          </button>
+          <div class="chrome-title">
+            <div>{record?.title}</div>
+            <small>
+              {loc?.tocLabel}
+              {hasOriginal && pageSpan(loc?.range) ? ` · p. ${pageSpan(loc?.range)}` : ''}
+            </small>
+          </div>
+          {hasOriginal && (
             <button
               class="icon"
-              onClick={() => {
+              title="Page d'origine (PDF)"
+              onClick={async () => {
+                const b = viewRef.current?.book
+                if (!b) return
+                const here = pageAt(locRef.current?.range)
+                const labels = await pageLabels(b as never)
                 setChrome(false)
-                setListenOpen(true)
+                setPdfOpen({ start: here?.index ?? 0, labels })
               }}
-              title="Écouter"
             >
-              <Icon name="headphones" />
+              <Icon name="file-text" />
             </button>
-            <button class="icon" onClick={startAuto} title="Défilement automatique">
-              <Icon name="scroll" />
-            </button>
-            <button class="icon" onClick={() => setPanel('search')} title="Rechercher">
-              <Icon name="magnifying-glass" />
-            </button>
-            <button class={`icon ${bookmarkHere ? 'on' : ''}`} onClick={toggleBookmark} title="Signet">
-              <Icon name={bookmarkHere ? 'bookmark-simple-fill' : 'bookmark-simple'} />
-            </button>
-          </div>
-          <div class="chrome-bottom">
+          )}
+          <button class="icon" onClick={startAuto} title="Défilement automatique">
+            <Icon name="scroll" />
+          </button>
+          <button class="icon" onClick={() => setDock('search')} title="Rechercher">
+            <Icon name="magnifying-glass" />
+          </button>
+          <button class={`icon ${bookmarkHere ? 'on' : ''}`} onClick={toggleBookmark} title="Signet">
+            <Icon name={bookmarkHere ? 'bookmark-simple-fill' : 'bookmark-simple'} />
+          </button>
+        </div>
+      )}
+
+      {(chrome || dock) && s && (
+        <div class="chrome-bottom">
+          {!dock && (
             <div class="slider-row">
-              <button
-                class="icon small"
-                title="Chapitre précédent"
-                onClick={() => loc && goTo(Math.max(0, loc.sectionIndex - 1))}
-              >
+              <button class="icon small" title="Chapitre précédent" onClick={() => loc && goTo(Math.max(0, loc.sectionIndex - 1))}>
                 <Icon name="caret-double-left" />
               </button>
               <input
@@ -1209,31 +1256,29 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
               <button
                 class="icon small"
                 title="Chapitre suivant"
-                onClick={() =>
-                  loc && goTo(Math.min((book?.sections?.length ?? 1) - 1, loc.sectionIndex + 1))
-                }
+                onClick={() => loc && goTo(Math.min((book?.sections?.length ?? 1) - 1, loc.sectionIndex + 1))}
               >
                 <Icon name="caret-double-right" />
               </button>
             </div>
-            <div class="chrome-actions">
-              <button onClick={() => setPanel('toc')}>
-                <Icon name="list-bullets" /> Sommaire
-              </button>
-              <button onClick={() => setPanel('notes')}>
-                <Icon name="note-pencil" /> Notes
-              </button>
+          )}
+          <nav class="toolbar" aria-label="Menu du livre">
+            {TOOLS.map((t) => (
               <button
+                key={t.id}
+                class={dock === t.id ? 'on' : ''}
+                aria-pressed={dock === t.id}
                 onClick={() => {
-                  setChrome(false)
-                  setSheet(true)
+                  setChrome(true)
+                  setDock(dock === t.id ? null : t.id)
                 }}
               >
-                <Icon name="text-aa" /> Affichage
+                {t.icon === 'Aa' ? <span class="aa">Aa</span> : <Icon name={t.icon} />}
+                {t.label}
               </button>
-            </div>
-          </div>
-        </>
+            ))}
+          </nav>
+        </div>
       )}
 
       {book && record && (
@@ -1243,8 +1288,13 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           title={record.title}
           author={record.author}
           cover={coverUrl}
-          open={listenOpen}
-          onCloseSheet={() => setListenOpen(false)}
+          open={dock === 'ecoute'}
+          onCloseSheet={() => setDock(null)}
+          onOpenSheet={() => {
+            setChrome(true)
+            setDock('ecoute')
+          }}
+          menuShown={chrome || !!dock}
           getStart={getListenStart}
           compare={CFI.compare}
           onUnit={onUnit}
@@ -1304,7 +1354,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
             setSearchSeed(selection.text)
             selection.doc.getSelection()?.removeAllRanges()
             setSelection(null)
-            setPanel('search')
+            setDock('search')
           }}
           onDefine={() => {
             window.open(`https://fr.wiktionary.org/wiki/${encodeURIComponent(selection.text.toLowerCase())}`, '_blank', 'noopener')
@@ -1347,10 +1397,10 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
         />
       )}
 
-      {panel && viewRef.current && (
+      {(dock === 'toc' || dock === 'notes' || dock === 'search') && viewRef.current && (
         <SidePanel
-          tab={panel}
-          setTab={setPanel}
+          tab={dock}
+          setTab={setDock}
           view={viewRef.current}
           title={record?.title ?? ''}
           loc={loc}
@@ -1358,16 +1408,17 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           searchSeed={searchSeed}
           onGo={(target) => {
             goTo(target)
-            setPanel(null)
+            setDock(null)
             setChrome(false)
           }}
           onEditNote={(a) => setNoteEdit(a)}
           onDelete={deleteAnn}
-          onClose={() => setPanel(null)}
+          onClose={() => setDock(null)}
         />
       )}
 
-      {sheet && s && <SettingsSheet settings={s} onChange={setSettings} onClose={() => setSheet(false)} />}
+      {dock === 'texte' && s && <TextPanel settings={s} onChange={setSettings} bookOnly={bookOnly} onBookOnly={toggleBookOnly} />}
+      {dock === 'plus' && s && <PlusPanel settings={s} onChange={setSettings} />}
     </div>
   )
 }

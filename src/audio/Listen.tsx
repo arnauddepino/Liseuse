@@ -1,4 +1,5 @@
 import { Icon } from '../ui/Icon'
+import { Dock, Slider, SubHeader } from '../ui/controls'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { KV, type AudioUnitTiming } from '../db'
 import { extractBook } from './extract'
@@ -17,7 +18,24 @@ import {
   type NarratorState,
 } from './narrator'
 
-const RATES = [0.9, 1, 1.1, 1.25, 1.4, 1.6, 1.8, 2]
+/** Arrêt automatique : minutes, ou à la fin du chapitre en cours. */
+const TIMERS: { id: string; label: string; min?: number }[] = [
+  { id: 'off', label: 'Non' },
+  { id: '15', label: '15 min', min: 15 },
+  { id: '30', label: '30 min', min: 30 },
+  { id: '45', label: '45 min', min: 45 },
+  { id: 'chapter', label: 'Fin du chapitre' },
+]
+
+const fmtTime = (sec: number) => {
+  if (!isFinite(sec) || sec < 0) return '--:--'
+  const m = Math.floor(sec / 60)
+  return `${String(m).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`
+}
+const fmtRate = (r: number) => {
+  const t = String(Math.round(r * 100) / 100).replace('.', ',')
+  return (t.includes(',') ? t : `${t},0`) + '×'
+}
 
 interface Props {
   bookId: string
@@ -25,13 +43,17 @@ interface Props {
   title: string
   author: string
   cover: string | null
-  open: boolean // fenêtre « Écouter » affichée
+  open: boolean // panneau « Écouter » affiché
   onCloseSheet: () => void
+  /** ouvre le panneau « Écouter » (appui sur le mini-lecteur) */
+  onOpenSheet: () => void
+  /** menu du lecteur affiché : le mini-lecteur s'efface pour ne pas couvrir la barre d'outils */
+  menuShown: boolean
   /** Où démarrer : chapitre et position courants. */
   getStart: () => { index: number; cfi?: string }
   compare: (a: string, b: string) => number
-  /** Phrase en cours (ou null à l'arrêt) : à surligner, avec les pages qui suivent. */
-  onUnit: (unit: AudioUnitTiming | null, section: number | null) => void
+  /** Phrase en cours (ou null à l'arrêt) : à surligner ; avec `follow`, les pages suivent. */
+  onUnit: (unit: AudioUnitTiming | null, section: number | null, follow: boolean) => void
 }
 
 export function Listen(p: Props) {
@@ -48,6 +70,58 @@ export function Listen(p: Props) {
   const voiceRef = useRef(voice)
   voiceRef.current = voice
   const [ns, setNs] = useState<NarratorState | null>(null)
+  // panneau : vue principale ou choix de la voix
+  const [sub, setSub] = useState<'voix' | null>(null)
+  // vitesse et suivi du texte gardés d'une écoute à l'autre
+  const [rate, setRateState] = useState(1)
+  const rateRef = useRef(1)
+  const [follow, setFollowState] = useState(true)
+  const followRef = useRef(true)
+  useEffect(() => {
+    KV.get<number>('audioRate', 1).then((r) => {
+      rateRef.current = r
+      setRateState(r)
+    })
+    KV.get<boolean>('audioFollow', true).then((f) => {
+      followRef.current = f
+      setFollowState(f)
+    })
+  }, [])
+  const setRate = (r: number) => {
+    rateRef.current = r
+    setRateState(r)
+    narr.current?.setRate(r)
+    KV.set('audioRate', r)
+  }
+  const setFollow = (f: boolean) => {
+    followRef.current = f
+    setFollowState(f)
+    KV.set('audioFollow', f)
+    const st = narr.current?.state
+    if (st) p.onUnit(st.unit, st.section, f)
+  }
+  // arrêt automatique (« Non » par défaut, à chaque écoute)
+  const [timer, setTimer] = useState('off')
+  const timerHandle = useRef<number>()
+  const timerSection = useRef<number | null>(null)
+  const clearTimer = () => {
+    window.clearTimeout(timerHandle.current)
+    timerSection.current = null
+  }
+  const chooseTimer = (id: string) => {
+    clearTimer()
+    setTimer(id)
+    const t = TIMERS.find((x) => x.id === id)
+    if (t?.min) {
+      timerHandle.current = window.setTimeout(() => {
+        narr.current?.pause()
+        setTimer('off')
+      }, t.min * 60_000)
+    } else if (id === 'chapter') timerSection.current = narr.current?.state.section ?? null
+  }
+  useEffect(() => () => window.clearTimeout(timerHandle.current), [])
+  // temps écoulé et durée du chapitre en cours
+  const [time, setTime] = useState<{ t: number; d: number }>({ t: 0, d: 0 })
   // audio sur l'appareil
   const [local, setLocal] = useState<{ chapters: number; bytes: number } | null>(null)
   const [offline, setOffline] = useState<string | null>(null)
@@ -141,7 +215,10 @@ export function Listen(p: Props) {
   useEffect(() => {
     if (p.open) refreshLocal()
     if (p.open) getMe().then((m) => setAdmin(!!m?.admin))
-    if (!p.open) setConfirmRegen(false)
+    if (!p.open) {
+      setConfirmRegen(false)
+      setSub(null)
+    }
   }, [p.open])
 
   useEffect(() => {
@@ -168,7 +245,7 @@ export function Listen(p: Props) {
     () => () => {
       narr.current?.destroy()
       narr.current = null
-      p.onUnit(null, null)
+      p.onUnit(null, null, false)
     },
     [],
   )
@@ -222,13 +299,24 @@ export function Listen(p: Props) {
     narr.current?.destroy()
     const n = new Narrator(p.bookId, voice, vs, vs.jobCreatedAt)
     narr.current = n
+    n.setRate(rateRef.current)
     n.addEventListener('change', () => {
       if (narr.current !== n) return // ancien lecteur remplacé ou arrêté
+      // arrêt à la fin du chapitre : on met en pause dès que le suivant commence
+      const ts = timerSection.current
+      if (ts !== null && n.state.section !== null && n.state.section !== ts && n.state.playing) {
+        timerSection.current = null
+        setTimer('off')
+        n.pause()
+      }
       setNs({ ...n.state })
-      p.onUnit(n.state.unit, n.state.section)
+      p.onUnit(n.state.unit, n.state.section, followRef.current)
     })
+    const onTime = () => narr.current === n && setTime({ t: n.audio.currentTime, d: n.audio.duration })
+    n.audio.addEventListener('timeupdate', onTime)
+    n.audio.addEventListener('loadedmetadata', onTime)
     setupMediaSession(n)
-    p.onCloseSheet()
+    setSub(null)
     const { index, cfi } = p.getStart()
     await n.playFrom(index, cfi, p.compare)
   }
@@ -237,7 +325,9 @@ export function Listen(p: Props) {
     narr.current?.destroy()
     narr.current = null
     setNs(null)
-    p.onUnit(null, null)
+    clearTimer()
+    setTimer('off')
+    p.onUnit(null, null, false)
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = null
   }
 
@@ -261,167 +351,250 @@ export function Listen(p: Props) {
   const voices = VOICES.filter((v) => showAll || v.group !== 'other' || v.id === voice)
   const pct = vs ? Math.round((vs.done / Math.max(1, vs.total)) * 100) : 0
   const startReady = vs ? vs.sections.length > 0 : false
+  const playingVoice = narr.current?.voice ?? null
+  const initial = (id: string) => voiceName(id).slice(0, 1)
+
+  // liste des voix, avec un extrait à écouter pour chacune
+  const voiceRows = (
+    <div class="voice-rows">
+      {voices.map((v) => {
+        const has = previews.includes(v.id) || v.id in previewDates
+        const ready = !!status?.[v.id]
+        return (
+          <div key={v.id} class={`voice-row ${voice === v.id ? 'on' : ''}`}>
+            <button class="voice-pick" aria-pressed={voice === v.id} onClick={() => setVoice(v.id)}>
+              <span class="avatar">{initial(v.id)}</span>
+              <span>
+                <b>{v.name}</b>
+                <small>
+                  {v.id === playingVoice ? 'Voix actuelle' : ready ? 'Audio prêt pour ce livre' : v.group === 'top' ? 'Recommandée pour la lecture' : v.group === 'good' ? 'Naturelle' : 'Autre voix'}
+                </small>
+              </span>
+            </button>
+            {has && (
+              <button class={`extrait ${previewing === v.id ? 'on' : ''}`} onClick={() => playPreview(v.id)}>
+                <Icon name={previewing === v.id ? 'stop' : 'play'} /> Extrait
+              </button>
+            )}
+          </div>
+        )
+      })}
+      {!showAll && (
+        <button class="link-button" onClick={() => setShowAll(true)}>
+          Autres voix…
+        </button>
+      )}
+      {previewMsg && <p class="small warn-text">{previewMsg}</p>}
+      {status && !previews.length && !Object.keys(previewDates).length && <p class="dock-hint left">Extraits des voix en préparation sur ton serveur.</p>}
+    </div>
+  )
+
+  const offlineBox = vs && (
+    <div class="offline-line">
+      <span class="small">
+        Sur cet appareil : {local ? `${local.chapters} chapitre(s), ${formatSize(local.bytes)}` : '…'}
+        {offline === voice && ' · hors ligne'}
+      </span>
+      {dl && <span class="small muted">{dl}</span>}
+      <div class="row-buttons">
+        {offline !== voice || (local && vs && local.chapters < vs.done) ? (
+          <button disabled={!startReady || !!dl?.startsWith('Téléchargement')} onClick={download}>
+            Télécharger tout le livre
+          </button>
+        ) : null}
+        {(local?.chapters ?? 0) > 0 || offline ? <button onClick={free}>Libérer l'espace</button> : null}
+      </div>
+    </div>
+  )
+
+  const genState =
+    vs &&
+    (vs.state === 'error' ? (
+      <p class="small warn-text">La génération a échoué : {vs.error}</p>
+    ) : vs.state !== 'done' ? (
+      <div class="gen-progress">
+        <div class="bar">
+          <div style={{ width: `${pct}%` }} />
+        </div>
+        <span class="small">{vs.state === 'queued' ? 'En attente du générateur…' : `${vs.done} chapitre(s) prêt(s) sur ${vs.total}`}</span>
+      </div>
+    ) : null)
+
+  const regen = admin && vs && (
+    <div class="regen-box">
+      {!confirmRegen ? (
+        <button class="danger" disabled={!!prep} onClick={() => setConfirmRegen(true)}>
+          Régénérer l'audio…
+        </button>
+      ) : (
+        <>
+          <p class="small">
+            L'audio de ce livre avec {voiceName(voice)} sera <b>effacé pour toute la famille</b>, puis refait avec les dernières
+            améliorations de la voix. Comme une première génération, l'écoute reprend dès que le chapitre en cours est prêt.
+          </p>
+          <div class="row-buttons">
+            <button class="danger" disabled={!!prep} onClick={() => generate(true)}>
+              {prep ?? 'Confirmer : effacer et régénérer'}
+            </button>
+            <button onClick={() => setConfirmRegen(false)}>Annuler</button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+
+  // ------------------------------------------------------------ panneau
+  let body
+  if (sub === 'voix' || !vs) {
+    body = (
+      <>
+        {sub === 'voix' ? (
+          <SubHeader
+            title="Voix"
+            onBack={() => {
+              // retour sans changer : on revient à la voix en cours d'écoute
+              if (playingVoice) setVoice(playingVoice)
+              setSub(null)
+            }}
+          />
+        ) : (
+          <h3 class="dock-title">Écouter</h3>
+        )}
+        <div class="dock-body">
+          {error && <p class="small warn-text">{error}</p>}
+          {!vs && (
+            <p class="dock-hint left">
+              Ton serveur génère l'audio chapitre par chapitre, en commençant par celui que tu lis. Tu pourras écouter dès que le premier est
+              prêt, en général quelques minutes.
+            </p>
+          )}
+          {voiceRows}
+          {vs ? (
+            <button class="btn-primary block" disabled={!startReady} onClick={listen}>
+              <Icon name="play" /> Écouter avec {voiceName(voice)}
+            </button>
+          ) : (
+            <button class="btn-primary block" disabled={!!prep || !status} onClick={() => generate()}>
+              {prep ?? `Générer l'audio avec ${voiceName(voice)}`}
+            </button>
+          )}
+          {sub === 'voix' && !vs && <p class="dock-hint left">Changer de voix génère l'audio du livre avec cette voix sur ton serveur.</p>}
+        </div>
+      </>
+    )
+  } else {
+    const remaining = time.d - time.t
+    body = (
+      <div class="dock-body">
+        {error && <p class="small warn-text">{error}</p>}
+        <div class="voice-head">
+          <span class="avatar big">{initial(voice)}</span>
+          <span class="voice-head-text">
+            <b>{voiceName(voice)}</b>
+            <small>{p.title}</small>
+          </span>
+          <button class="link-accent" onClick={() => setSub('voix')}>
+            Changer de voix
+          </button>
+        </div>
+        {genState}
+        {ns ? (
+          <>
+            <div class="track">
+              <div class="track-bar">
+                <div style={{ width: `${time.d ? (time.t / time.d) * 100 : 0}%` }} />
+              </div>
+              <div class="track-times">
+                <span>{fmtTime(time.t)}</span>
+                <span>−{fmtTime(remaining)}</span>
+              </div>
+            </div>
+            <div class="transport">
+              <button class="icon" aria-label="Phrase précédente" onClick={() => narr.current?.step(-1)}>
+                <Icon name="skip-back" />
+              </button>
+              <button class="play-big" aria-label={ns.playing ? 'Pause' : 'Lecture'} onClick={() => narr.current?.toggle()}>
+                <Icon name={ns.playing ? 'pause' : 'play-fill'} />
+              </button>
+              <button class="icon" aria-label="Phrase suivante" onClick={() => narr.current?.step(1)}>
+                <Icon name="skip-forward" />
+              </button>
+            </div>
+            {ns.waiting && <p class="dock-hint">{ns.waiting}</p>}
+          </>
+        ) : (
+          <button class="btn-primary block" disabled={!startReady} onClick={listen}>
+            {startReady ? (
+              <>
+                <Icon name="play" /> Écouter depuis ici
+              </>
+            ) : (
+              'Premier chapitre en préparation…'
+            )}
+          </button>
+        )}
+        <Slider
+          layout="stack"
+          label="Vitesse"
+          value={rate}
+          min={0.5}
+          max={2}
+          step={0.05}
+          def={1}
+          format={fmtRate}
+          onChange={setRate}
+          ticks={['0,5×', '1×', '1,5×', '2×']}
+        />
+        <p class="dock-hint">Double appui sur le curseur : retour à 1×</p>
+        <div class="pair">
+          <button
+            onClick={() => {
+              const i = TIMERS.findIndex((t) => t.id === timer)
+              chooseTimer(TIMERS[(i + 1) % TIMERS.length].id)
+            }}
+            disabled={!ns}
+          >
+            <small>Arrêt automatique</small>
+            <b>{TIMERS.find((t) => t.id === timer)?.label}</b>
+          </button>
+          <button role="switch" aria-checked={follow} onClick={() => setFollow(!follow)}>
+            <small>Suivre le texte</small>
+            <b class={follow ? 'accent' : ''}>{follow ? 'Oui' : 'Non'}</b>
+          </button>
+        </div>
+        {offlineBox}
+        {vs.state === 'error' && (
+          <button class="btn-wide" onClick={() => generate()}>
+            Relancer la génération
+          </button>
+        )}
+        {ns && (
+          <button class="link-button" onClick={stop}>
+            Arrêter l'écoute
+          </button>
+        )}
+        {regen}
+      </div>
+    )
+  }
 
   return (
     <>
-      {p.open && (
-        <div class="modal-back" onClick={p.onCloseSheet}>
-          <div class="modal listen-modal" onClick={(e) => e.stopPropagation()}>
-            <h3>Écouter</h3>
-            {error && <p class="small warn-text">{error}</p>}
+      {p.open && <Dock label="Écouter">{body}</Dock>}
 
-            {!vs && (
-              <>
-                <p class="muted small">
-                  Ton serveur génère l'audio chapitre par chapitre, en commençant par celui que tu lis. Tu pourras écouter dès que
-                  le premier est prêt, en général quelques minutes. Touche une voix pour entendre un extrait.
-                </p>
-                <div class="voice-list">
-                  {voices.map((v) => {
-                    const has = previews.includes(v.id) || v.id in previewDates
-                    return (
-                      <button
-                        key={v.id}
-                        class={`voice ${voice === v.id ? 'on' : ''}`}
-                        aria-pressed={voice === v.id}
-                        title={has ? `Choisir ${v.name} et écouter un extrait` : `Choisir ${v.name}`}
-                        onClick={() => {
-                          setVoice(v.id)
-                          if (has) playPreview(v.id)
-                        }}
-                      >
-                        {has && <span class="voice-play" aria-hidden="true"><Icon name={previewing === v.id ? 'stop' : 'play'} /></span>}
-                        {v.name}
-                        {v.group === 'top' && <small> recommandée</small>}
-                      </button>
-                    )
-                  })}
-                  {!showAll && (
-                    <button class="voice more" onClick={() => setShowAll(true)}>
-                      Autres voix…
-                    </button>
-                  )}
-                </div>
-                {previewMsg && <p class="small warn-text">{previewMsg}</p>}
-                {status && !previews.length && !Object.keys(previewDates).length && (
-                  <p class="small muted">Extraits des voix en préparation sur ton serveur.</p>
-                )}
-                <div class="modal-actions">
-                  <button class="btn-primary" disabled={!!prep || !status} onClick={() => generate()}>
-                    {prep ?? `Générer l'audio avec ${voiceName(voice)}`}
-                  </button>
-                  <button onClick={p.onCloseSheet}>Fermer</button>
-                </div>
-              </>
-            )}
-
-            {vs && (
-              <>
-                <p class="small">
-                  Voix : <b>{voiceName(voice)}</b>
-                  {Object.keys(status ?? {}).length > 1 && (
-                    <select value={voice} onChange={(e) => setVoice((e.target as HTMLSelectElement).value)}>
-                      {Object.keys(status ?? {}).map((v) => (
-                        <option value={v}>{voiceName(v)}</option>
-                      ))}
-                    </select>
-                  )}
-                </p>
-                {vs.state === 'error' ? (
-                  <p class="small warn-text">La génération a échoué : {vs.error}</p>
-                ) : vs.state === 'done' ? (
-                  <p class="small">Tout le livre est prêt ({vs.total} chapitres).</p>
-                ) : (
-                  <div class="gen-progress">
-                    <div class="bar">
-                      <div style={{ width: `${pct}%` }} />
-                    </div>
-                    <span class="small">
-                      {vs.state === 'queued' ? 'En attente du générateur…' : `${vs.done} chapitre(s) prêt(s) sur ${vs.total}`}
-                    </span>
-                  </div>
-                )}
-                <div class="offline-box">
-                  <span class="small">
-                    Sur cet appareil : {local ? `${local.chapters} chapitre(s), ${formatSize(local.bytes)}` : '…'}
-                    {offline === voice && ' · écoute hors ligne activée'}
-                  </span>
-                  {dl && <span class="small muted">{dl}</span>}
-                  <div class="row-buttons">
-                    {offline !== voice || (local && vs && local.chapters < vs.done) ? (
-                      <button disabled={!startReady || !!dl?.startsWith('Téléchargement')} onClick={download}>
-                        ⤓ Télécharger tout le livre
-                      </button>
-                    ) : null}
-                    {(local?.chapters ?? 0) > 0 || offline ? <button onClick={free}>Libérer l'espace</button> : null}
-                  </div>
-                </div>
-                <div class="modal-actions">
-                  <button class="btn-primary" disabled={!startReady} onClick={listen}>
-                    {startReady ? (
-                      <>
-                        <Icon name="play" /> Écouter depuis ici
-                      </>
-                    ) : (
-                      'Premier chapitre en préparation…'
-                    )}
-                  </button>
-                  {vs.state === 'error' && <button onClick={() => generate()}>Relancer la génération</button>}
-                  <button onClick={p.onCloseSheet}>Fermer</button>
-                </div>
-                {admin && (
-                  <div class="regen-box">
-                    {!confirmRegen ? (
-                      <button class="danger" disabled={!!prep} onClick={() => setConfirmRegen(true)}>
-                        Régénérer l'audio…
-                      </button>
-                    ) : (
-                      <>
-                        <p class="small">
-                          L'audio de ce livre avec {voiceName(voice)} sera <b>effacé pour toute la famille</b>, puis refait avec
-                          les dernières améliorations de la voix. Comme une première génération, l'écoute reprend dès que le
-                          chapitre en cours est prêt.
-                        </p>
-                        <div class="row-buttons">
-                          <button class="danger" disabled={!!prep} onClick={() => generate(true)}>
-                            {prep ?? 'Confirmer : effacer et régénérer'}
-                          </button>
-                          <button onClick={() => setConfirmRegen(false)}>Annuler</button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {ns && (
-        <div class="listen-bar">
-          <button class="icon" title="Phrase précédente" onClick={() => narr.current?.step(-1)}>
-            <Icon name="skip-back" />
+      {ns && !p.open && !p.menuShown && (
+        <div class="mini-player">
+          <button class="mini-main" onClick={p.onOpenSheet} aria-label="Ouvrir le lecteur">
+            <span class="avatar">{initial(playingVoice ?? voice)}</span>
+            <span class="mini-text">
+              <b>
+                {voiceName(playingVoice ?? voice)} · {fmtRate(rate)}
+              </b>
+              <small>{ns.waiting ?? `${fmtTime(time.t)} / ${fmtTime(time.d)}`}</small>
+            </span>
           </button>
-          <button class="icon play" title={ns.playing ? 'Pause' : 'Lecture'} onClick={() => narr.current?.toggle()}>
-            <Icon name={ns.playing ? 'pause' : 'play'} />
-          </button>
-          <button class="icon" title="Phrase suivante" onClick={() => narr.current?.step(1)}>
-            <Icon name="skip-forward" />
-          </button>
-          <button
-            class="rate"
-            title="Vitesse"
-            onClick={() => {
-              const i = RATES.indexOf(ns.rate)
-              narr.current?.setRate(RATES[(i + 1) % RATES.length])
-            }}
-          >
-            ×{String(ns.rate).replace('.', ',')}
-          </button>
-          {ns.waiting && <span class="small listen-wait">{ns.waiting}</span>}
-          <button class="icon" title="Arrêter l'écoute" onClick={stop}>
-            <Icon name="stop" />
+          <button class="mini-play" aria-label={ns.playing ? 'Pause' : 'Lecture'} onClick={() => narr.current?.toggle()}>
+            <Icon name={ns.playing ? 'pause' : 'play-fill'} />
           </button>
         </div>
       )}

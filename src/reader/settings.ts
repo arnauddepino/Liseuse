@@ -177,6 +177,39 @@ h1 + p, h2 + p, h3 + p, hr + p { text-indent: 0${imp}; }
 export const loadSettings = () => KV.get<ReaderSettings>('settings', DEFAULTS).then((s) => ({ ...DEFAULTS, ...s }))
 export const saveSettings = (s: ReaderSettings) => KV.set('settings', s)
 
+/**
+ * Réglages du texte qu'un livre peut garder pour lui (« Uniquement pour ce livre ») : police,
+ * taille, espacements, marges. Le thème, les gestes et l'écran restent communs à tous les livres.
+ */
+export const BOOK_KEYS = [
+  'font',
+  'fontSize',
+  'lineHeight',
+  'paragraphSpacing',
+  'indent',
+  'justify',
+  'hyphenate',
+  'publisherStyles',
+  'marginH',
+  'textContrast',
+] as const satisfies readonly (keyof ReaderSettings)[]
+
+export type BookStyle = Partial<Pick<ReaderSettings, (typeof BOOK_KEYS)[number]>>
+
+export const pickBookStyle = (s: ReaderSettings): BookStyle =>
+  Object.fromEntries(BOOK_KEYS.map((k) => [k, s[k]])) as BookStyle
+
+/** Réglages propres à un livre, ou null s'il suit les réglages communs. */
+export const loadBookStyle = (bookId: string) => KV.get<BookStyle | null>(`bookStyle:${bookId}`, null)
+export const saveBookStyle = (bookId: string, v: BookStyle | null) => KV.set(`bookStyle:${bookId}`, v)
+
+/** Espacements tout faits (interligne et espace entre paragraphes) du panneau Texte. */
+export const SPACING_PRESETS: { id: string; label: string; lineHeight: number; paragraphSpacing: number }[] = [
+  { id: 'tight', label: 'Serré', lineHeight: 1.3, paragraphSpacing: 0.2 },
+  { id: 'normal', label: 'Normal', lineHeight: 1.5, paragraphSpacing: 0.4 },
+  { id: 'airy', label: 'Aéré', lineHeight: 1.8, paragraphSpacing: 0.8 },
+]
+
 const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
 const lum = (c: number[]) => {
   const [r, g, b] = c.map((v) => {
