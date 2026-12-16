@@ -28,6 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
+from normalise import normaliser
+
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 AUDIO_DIR = DATA_DIR / "audio"
 PREVIEW_DIR = DATA_DIR / "previews"  # extraits pour choisir une voix : <voix>.m4a et <voix>.json
@@ -115,11 +117,16 @@ def load_tts():
 SPEAKABLE = re.compile(r"[\w\d]", re.UNICODE)
 
 
-def clean_text(t: str) -> str:
+def clean_text(t: str, voix: str | None = None) -> str:
     t = t.replace(" ", " ").replace(" ", " ")
     t = re.sub(r"[«»“”„]", "", t)  # les guillemets n'apportent rien à l'oral
     t = re.sub(r"\s+", " ", t).strip()
-    return t
+    t = re.sub(r"\s+([,.])", r"\1", t)  # « jamais », dit -> jamais, dit
+    # « renoncer... jamais » : Phonon change les points de suspension en point final et perd
+    # alors souvent la fin de la phrase. Suivis d'une minuscule, on les lit comme une virgule.
+    t = re.sub(r"\s*(?:\.{3}|…)\s*(?=[a-zà-öø-ÿœæ])", ", ", t)
+    # abréviations, chiffres romains, années, symboles (voir normalise.py)
+    return normaliser(t, voix)
 
 
 # --------------------------------------------------------------------------- génération
@@ -139,7 +146,7 @@ def generate_section(tts, voice_name: str, section: dict, dest_dir: Path) -> flo
     t = LEAD_IN
     timings = []
     for k, u in enumerate(section["units"]):
-        text = clean_text(u["t"])
+        text = clean_text(u["t"], voice_name)
         if k > 0:
             gap = GAP_PARAGRAPH if u.get("p") else GAP_SENTENCE
             parts.append(np.zeros(int(gap * sr), np.float32))
@@ -176,7 +183,7 @@ def ensure_previews(tts):
             for k, text in enumerate(PREVIEW_TEXT):
                 if k:
                     parts.append(np.zeros(int(GAP_SENTENCE * sr), np.float32))
-                parts.append(np.asarray(tts.synth(clean_text(text), voice=name), dtype=np.float32).reshape(-1))
+                parts.append(np.asarray(tts.synth(clean_text(text, name), voice=name), dtype=np.float32).reshape(-1))
             parts.append(np.zeros(int(0.3 * sr), np.float32))
             audio = np.concatenate(parts)
             peak = float(np.max(np.abs(audio))) if len(audio) else 0
