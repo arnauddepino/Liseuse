@@ -22,7 +22,8 @@ export function Slider(props: {
   onChange: (v: number) => void
   /** « stack » : libellé et valeur au-dessus du curseur (écoute) ; par défaut sur une ligne */
   layout?: 'row' | 'stack'
-  ticks?: string[]
+  /** repères sous le curseur, placés à leur valeur : [libellé, valeur] */
+  ticks?: [string, number][]
 }) {
   const { value, min, max, step, def } = props
   const last = useRef<{ t: number; x: number; y: number } | null>(null)
@@ -92,8 +93,10 @@ export function Slider(props: {
         {input}
         {props.ticks && (
           <div class="slider-ticks" aria-hidden="true">
-            {props.ticks.map((t) => (
-              <span key={t}>{t}</span>
+            {props.ticks.map(([l, v]) => (
+              <span key={l} style={{ left: at(v) }}>
+                {l}
+              </span>
             ))}
           </div>
         )}

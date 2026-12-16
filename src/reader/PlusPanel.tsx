@@ -150,7 +150,7 @@ export function PlusPanel(props: { settings: ReaderSettings; onChange: (s: Reade
               ))}
             </div>
           </div>
-          <Slider label="Marges haut et bas" value={s.marginV} min={16} max={120} step={2} def={DEFAULTS.marginV} format={(v) => `${v} px`} onChange={(v) => up('marginV', v)} />
+          <Slider label="Marges haut/bas" value={s.marginV} min={16} max={120} step={2} def={DEFAULTS.marginV} format={(v) => `${v} px`} onChange={(v) => up('marginV', v)} />
           <Slider label="Largeur max" value={s.maxWidth} min={400} max={1400} step={20} def={DEFAULTS.maxWidth} format={(v) => `${v} px`} onChange={(v) => up('maxWidth', v)} />
           <p class="dock-hint">Double appui sur un curseur : valeur par défaut</p>
         </div>

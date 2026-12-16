@@ -100,6 +100,12 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const [attempt, setAttempt] = useState(0)
   const [chrome, setChrome] = useState(false)
   const [dock, setDock] = useState<DockId | null>(null)
+  // d'un panneau à l'autre (Notes → Texte) : pas d'animation d'entrée, le panneau change sur place
+  const prevDock = useRef<DockId | null>(null)
+  const dockSwitch = !!dock && !!prevDock.current
+  useEffect(() => {
+    prevDock.current = dock
+  }, [dock])
   const [coverUrl, setCoverUrl] = useState<string | null>(null)
   // livre converti depuis un PDF : l'original s'affiche page par page
   const [hasOriginal, setHasOriginal] = useState(false)
@@ -1101,7 +1107,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const book = viewRef.current?.book
 
   return (
-    <div class="reader" style={{ background: 'var(--book-bg)', color: 'var(--book-fg)' }}>
+    <div class={`reader ${dockSwitch ? 'dock-switch' : ''}`} style={{ background: 'var(--book-bg)', color: 'var(--book-fg)' }}>
       <div
         class="book-host"
         ref={host}
