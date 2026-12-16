@@ -681,8 +681,11 @@ function audioStatus(bookId) {
   return { voices }
 }
 
-async function handleAudioRequest(req, res, bookId, voice) {
+async function handleAudioRequest(req, res, bookId, voice, user) {
   const body = await readJson(req)
+  // « Régénérer » : effacer l'audio existant et tout refaire. Réservé à l'administrateur.
+  const regenerate = body.regenerate === true
+  if (regenerate && !user.admin) return send(res, 403, "Seul l'administrateur peut régénérer l'audio d'un livre")
   const sections = Array.isArray(body.sections) ? body.sections : []
   const valid = sections.every(
     (s) => Number.isInteger(s.index) && Array.isArray(s.units) && s.units.every((u) => typeof u.c === 'string' && typeof u.t === 'string'),
@@ -691,9 +694,11 @@ async function handleAudioRequest(req, res, bookId, voice) {
   const dir = join(AUDIO_DIR, bookId, voice)
   mkdirSync(dir, { recursive: true })
   const previous = readJsonFile(join(dir, 'job.json'))
-  if (previous && JSON.stringify(previous.sections) === JSON.stringify(sections)) {
+  if (previous && !regenerate && (!user.admin || JSON.stringify(previous.sections) === JSON.stringify(sections))) {
     // Même texte (relance après une erreur, double appui, autre appareil) : on reprend là où le
-    // générateur s'était arrêté au lieu d'effacer des heures de chapitres déjà prêts.
+    // générateur s'était arrêté au lieu d'effacer des heures de chapitres déjà prêts. Un autre
+    // membre que l'administrateur ne peut jamais remplacer un audio existant (texte différent
+    // envoyé par une autre version de l'appli) : on reprend aussi la demande en place.
     const st = readJsonFile(join(dir, 'status.json'))
     if (st && st.jobCreatedAt === previous.createdAt && st.state === 'error')
       writeAtomic(join(dir, 'status.json'), JSON.stringify({ ...st, state: 'queued', error: null }))
@@ -787,7 +792,7 @@ const server = createServer(async (req, res) => {
     let a = path.match(/^\/api\/audio\/([0-9a-f]{16})$/)
     if (a && req.method === 'GET') return send(res, 200, audioStatus(a[1]))
     a = path.match(/^\/api\/audio\/([0-9a-f]{16})\/([a-z]{2,20})(\/priority)?$/)
-    if (a && req.method === 'POST') return a[3] ? await handleAudioPriority(req, res, a[1], a[2]) : await handleAudioRequest(req, res, a[1], a[2])
+    if (a && req.method === 'POST') return a[3] ? await handleAudioPriority(req, res, a[1], a[2]) : await handleAudioRequest(req, res, a[1], a[2], user)
     a = path.match(/^\/api\/audio\/([0-9a-f]{16})\/([a-z]{2,20})\/(\d{3}\.(?:m4a|json))$/)
     if (a && (req.method === 'GET' || req.method === 'HEAD')) return handleAudioFile(req, res, a[1], a[2], a[3])
     const m = path.match(/^\/api\/files\/([0-9a-f]{16})$/)

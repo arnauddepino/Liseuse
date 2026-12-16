@@ -2,6 +2,7 @@ import { Icon } from '../ui/Icon'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { KV, type AudioUnitTiming } from '../db'
 import { extractBook } from './extract'
+import { getMe } from '../sync'
 import { downloadAll, formatSize, freeAudio, localAudio, offlineVoice } from './offline'
 import {
   Narrator,
@@ -39,6 +40,9 @@ export function Listen(p: Props) {
   const [voice, setVoice] = useState('helene')
   const [prep, setPrep] = useState<string | null>(null)
   const [showAll, setShowAll] = useState(false)
+  // régénération : réservée à l'administrateur, en deux temps (l'audio de toute la famille est refait)
+  const [admin, setAdmin] = useState(false)
+  const [confirmRegen, setConfirmRegen] = useState(false)
   const narr = useRef<Narrator | null>(null)
   const statusRef = useRef<AudioStatus | null>(null)
   const voiceRef = useRef(voice)
@@ -136,6 +140,8 @@ export function Listen(p: Props) {
 
   useEffect(() => {
     if (p.open) refreshLocal()
+    if (p.open) getMe().then((m) => setAdmin(!!m?.admin))
+    if (!p.open) setConfirmRegen(false)
   }, [p.open])
 
   useEffect(() => {
@@ -191,15 +197,18 @@ export function Listen(p: Props) {
     refreshLocal()
   }
 
-  async function generate() {
+  async function generate(regenerate = false) {
     stopPreview()
+    setConfirmRegen(false)
+    // l'audio de cette voix va être effacé : on arrête l'écoute en cours
+    if (regenerate && narr.current?.voice === voice) stop()
     setError(null)
     try {
       setPrep('Préparation du texte…')
       const sections = await extractBook(p.book, (d, t) => setPrep(`Préparation du texte… ${Math.round((d / t) * 100)} %`))
       if (!sections.length) throw new Error('Aucun texte à lire dans ce livre.')
       setPrep('Envoi au serveur…')
-      await requestAudio(p.bookId, voice, p.getStart().index, sections)
+      await requestAudio(p.bookId, voice, p.getStart().index, sections, regenerate)
       await refresh()
     } catch (e) {
       setError((e as Error).message)
@@ -298,7 +307,7 @@ export function Listen(p: Props) {
                   <p class="small muted">Extraits des voix en préparation sur ton serveur.</p>
                 )}
                 <div class="modal-actions">
-                  <button class="btn-primary" disabled={!!prep || !status} onClick={generate}>
+                  <button class="btn-primary" disabled={!!prep || !status} onClick={() => generate()}>
                     {prep ?? `Générer l'audio avec ${voiceName(voice)}`}
                   </button>
                   <button onClick={p.onCloseSheet}>Fermer</button>
@@ -357,9 +366,32 @@ export function Listen(p: Props) {
                       'Premier chapitre en préparation…'
                     )}
                   </button>
-                  {vs.state === 'error' && <button onClick={generate}>Relancer la génération</button>}
+                  {vs.state === 'error' && <button onClick={() => generate()}>Relancer la génération</button>}
                   <button onClick={p.onCloseSheet}>Fermer</button>
                 </div>
+                {admin && (
+                  <div class="regen-box">
+                    {!confirmRegen ? (
+                      <button class="danger" disabled={!!prep} onClick={() => setConfirmRegen(true)}>
+                        Régénérer l'audio…
+                      </button>
+                    ) : (
+                      <>
+                        <p class="small">
+                          L'audio de ce livre avec {voiceName(voice)} sera <b>effacé pour toute la famille</b>, puis refait avec
+                          les dernières améliorations de la voix. Comme une première génération, l'écoute reprend dès que le
+                          chapitre en cours est prêt.
+                        </p>
+                        <div class="row-buttons">
+                          <button class="danger" disabled={!!prep} onClick={() => generate(true)}>
+                            {prep ?? 'Confirmer : effacer et régénérer'}
+                          </button>
+                          <button onClick={() => setConfirmRegen(false)}>Annuler</button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </div>
