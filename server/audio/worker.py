@@ -121,6 +121,7 @@ def clean_text(t: str) -> str:
     t = t.replace(" ", " ").replace(" ", " ")
     t = re.sub(r"[«»“”„]", "", t)  # les guillemets n'apportent rien à l'oral
     t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"\s+([,.])", r"\1", t)  # « jamais », dit -> jamais, dit
     # « renoncer... jamais » : Phonon change les points de suspension en point final et perd
     # alors souvent la fin de la phrase. Suivis d'une minuscule, on les lit comme une virgule.
     t = re.sub(r"\s*(?:\.{3}|…)\s*(?=[a-zà-öø-ÿœæ])", ", ", t)
