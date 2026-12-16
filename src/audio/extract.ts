@@ -33,6 +33,41 @@ const BLOCK = new Set([
   'FIGCAPTION', 'CAPTION', 'SECTION', 'ARTICLE', 'ASIDE', 'HEADER', 'FOOTER', 'BODY', 'TR', 'TABLE',
 ])
 
+// Appels de note : le petit chiffre (ou astérisque) qui renvoie à une note. Lu à voix haute, il
+// donnerait « un mot étrange douze » ; on ne le lit pas. Les notes placées dans le texte
+// (encadrés de note de bas de page) ne sont pas lues non plus, pour ne pas couper le récit.
+const EPUB_NS = 'http://www.idpf.org/2007/ops'
+const NOTE_MARK = /^[\[(]?[\d*†‡§¶]{1,4}[\])]?$/
+const NOTE_TYPES = /\b(noteref|footnote|rearnote)\b/
+const NOTE_ROLES = /\bdoc-(noteref|footnote|backlink)\b/
+
+interface ElementLike {
+  tagName: string
+  textContent: string | null
+  parentElement: ElementLike | null
+  getAttribute(name: string): string | null
+  getAttributeNS?(ns: string, name: string): string | null
+  querySelector?(sel: string): unknown
+}
+
+/** Vrai si l'élément est un appel de note (ou une note insérée dans le texte) à ne pas lire. */
+export function isNote(e: ElementLike): boolean {
+  const type = e.getAttributeNS?.(EPUB_NS, 'type') || e.getAttribute('epub:type') || ''
+  if (NOTE_TYPES.test(type)) return true
+  if (NOTE_ROLES.test(e.getAttribute('role') ?? '')) return true
+  const tag = e.tagName.toUpperCase()
+  const mark = NOTE_MARK.test((e.textContent ?? '').trim())
+  if (!mark) return false
+  // un lien dont le texte n'est qu'un numéro de note : « [12] », « 12 », « * »
+  if (tag === 'A' && e.getAttribute('href')) return true
+  // un exposant numérique dans un lien, ou qui contient un lien (« 1<sup>er</sup> » reste lu)
+  if (tag === 'SUP') {
+    if (e.querySelector?.('a[href]')) return true
+    for (let p = e.parentElement; p; p = p.parentElement) if (p.tagName.toUpperCase() === 'A' && p.getAttribute('href')) return true
+  }
+  return false
+}
+
 const segmenter =
   typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter('fr', { granularity: 'sentence' }) : null
 
@@ -61,7 +96,8 @@ function blocks(doc: Document): Text[][] {
   }
   const walker = doc.createTreeWalker(doc.body ?? doc.documentElement, NodeFilter.SHOW_TEXT, {
     acceptNode(n) {
-      for (let e = n.parentElement; e; e = e.parentElement) if (SKIP.has(e.tagName.toUpperCase())) return NodeFilter.FILTER_REJECT
+      for (let e = n.parentElement; e; e = e.parentElement)
+        if (SKIP.has(e.tagName.toUpperCase()) || isNote(e)) return NodeFilter.FILTER_REJECT
       return NodeFilter.FILTER_ACCEPT
     },
   })
