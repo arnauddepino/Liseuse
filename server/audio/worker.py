@@ -28,6 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
+from normalise import normaliser
+
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 AUDIO_DIR = DATA_DIR / "audio"
 PREVIEW_DIR = DATA_DIR / "previews"  # extraits pour choisir une voix : <voix>.m4a et <voix>.json
@@ -122,7 +124,8 @@ def clean_text(t: str) -> str:
     # « renoncer... jamais » : Phonon change les points de suspension en point final et perd
     # alors souvent la fin de la phrase. Suivis d'une minuscule, on les lit comme une virgule.
     t = re.sub(r"\s*(?:\.{3}|…)\s*(?=[a-zà-öø-ÿœæ])", ", ", t)
-    return t
+    # abréviations, chiffres romains, années, symboles (voir normalise.py)
+    return normaliser(t)
 
 
 # --------------------------------------------------------------------------- génération

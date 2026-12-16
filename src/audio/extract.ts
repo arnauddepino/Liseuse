@@ -71,9 +71,21 @@ export function isNote(e: ElementLike): boolean {
 const segmenter =
   typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter('fr', { granularity: 'sentence' }) : null
 
+// Abréviations qui ne terminent jamais une phrase : le découpage ne coupe pas après elles
+// (« voir chap. | IV », « M. | Dupont »). Sinon la voix reçoit des bouts de phrase et les lit mal.
+const ABREV_FIN = /(?:^|[\s(«“'’-])(?:M|MM|Mlle|Mlles|Mme|Mmes|Me|Mgr|Dr|Pr|chap|pp?|vol|t|éd|art|fig|n°|v|av|apr|cf|Cf|op)\.\s*$/
+
 /** Phrases d'un texte : [début, fin] en caractères. */
-function sentences(text: string): [number, number][] {
-  if (segmenter) return [...segmenter.segment(text)].map((s) => [s.index, s.index + s.segment.length])
+export function sentences(text: string): [number, number][] {
+  if (segmenter) {
+    const out: [number, number][] = []
+    for (const s of segmenter.segment(text)) {
+      const last = out[out.length - 1]
+      if (last && ABREV_FIN.test(text.slice(last[0], last[1]))) last[1] = s.index + s.segment.length
+      else out.push([s.index, s.index + s.segment.length])
+    }
+    return out
+  }
   // repli : découpe sur la ponctuation forte
   const out: [number, number][] = []
   const re = /[^.!?…]+(?:[.!?…]+["»”)\]]*\s*|$)/g
