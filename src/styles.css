@@ -605,3 +605,35 @@ input, select, textarea { font: inherit; color: inherit; }
 .mini-text small { font-size: 12px; color: var(--book-fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .mini-play { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-fill); color: var(--on-accent); font-size: 20px; }
 .dock-body.flush .dock-tabs { margin: 0; position: sticky; }
+
+/* retouches d'espacement du menu de lecture */
+.reader.dock-switch .dock { animation: none; }
+.dock-body { padding-top: 14px; gap: 14px; }
+.dock-tabs + .dock-body { padding-top: 16px; }
+.dock-sub + .dock-body, .dock-title + .dock-body { padding-top: 4px; }
+.dock-body.flush, .dock-tabs + .dock-body.flush { padding-top: 0; }
+.slider.stack .range-wrap { flex: none; height: 36px; }
+.slider.stack { gap: 0; padding-top: 12px; }
+.slider-ticks { margin-top: -6px; }
+.slider.stack + .dock-hint { margin-top: -8px; }
+.dock .regen-box { margin-top: 0; padding-top: 14px; }
+.offline-line { gap: 10px; padding-top: 14px; }
+.voice-head { margin-top: 2px; }
+.presets { padding-top: 8px; margin-top: 2px; }
+.dock .btn-primary.block { margin-top: 2px; }
+.slider-ticks { position: relative; display: block; height: 14px; margin: -6px 0 2px; padding: 0; }
+.slider-ticks span { position: absolute; top: 0; transform: translateX(-50%); }
+.slider-ticks span:first-child { transform: translateX(-11px); }
+.slider-ticks span:last-child { transform: translateX(calc(-100% + 11px)); }
+/* lignes de réglage qui se suivent : collées, séparées par leur filet */
+.dock-body > :is(.slider:not(.stack), .switch-row, .switch-pair, .row2) + :is(.slider:not(.stack), .switch-row, .switch-pair, .row2) { margin-top: -14px; }
+.slider { min-height: 50px; }
+.slider-label { width: 108px; font-size: 14px; }
+.dock-body > .dock-hint { margin: -4px 0 -2px; }
+.tile { justify-content: flex-start; gap: 10px; min-height: 100px; }
+.tile b { line-height: 1.2; }
+.dock { max-height: min(64vh, 560px); }
+.slider-label { width: 118px; white-space: nowrap; }
+.tile { padding: 12px 10px; }
+.tile b { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tile > span { min-width: 0; max-width: 100%; }

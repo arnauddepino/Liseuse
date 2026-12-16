@@ -543,7 +543,12 @@ export function Listen(p: Props) {
           def={1}
           format={fmtRate}
           onChange={setRate}
-          ticks={['0,5×', '1×', '1,5×', '2×']}
+          ticks={[
+            ['0,5×', 0.5],
+            ['1×', 1],
+            ['1,5×', 1.5],
+            ['2×', 2],
+          ]}
         />
         <p class="dock-hint">Double appui sur le curseur : retour à 1×</p>
         <div class="pair">
