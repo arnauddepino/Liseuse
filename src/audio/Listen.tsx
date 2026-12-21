@@ -13,10 +13,12 @@ import {
   preferredVoice,
   preloadPreviews,
   requestAudio,
+  setPreferredVoice,
   voiceName,
   type AudioStatus,
   type NarratorState,
 } from './narrator'
+import { existingLabel, generationQueue, isBusy } from './queue'
 
 /** Arrêt automatique : minutes, ou à la fin du chapitre en cours. */
 const TIMERS: { id: string; label: string; min?: number }[] = [
@@ -36,6 +38,9 @@ const fmtRate = (r: number) => {
   const t = String(Math.round(r * 100) / 100).replace('.', ',')
   return (t.includes(',') ? t : `${t},0`) + '×'
 }
+
+/** Plus haute que le bouton qu'elle remplace : la confirmation est amenée entière à l'écran. */
+const showBox = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' })
 
 interface Props {
   bookId: string
@@ -61,6 +66,17 @@ export function Listen(p: Props) {
   const [error, setError] = useState<string | null>(null)
   const [voice, setVoice] = useState('helene')
   const [prep, setPrep] = useState<string | null>(null)
+  // autre voix déjà générée ou en cours : on confirme avant d'en ajouter une
+  const [confirmAdd, setConfirmAdd] = useState(false)
+  // voix choisie à la main depuis l'ouverture du panneau : plus de choix automatique ensuite
+  const picked = useRef(false)
+  const pickVoice = (v: string) => {
+    picked.current = true
+    setConfirmAdd(false)
+    setVoice(v)
+  }
+  // voix du panneau principal, retrouvée si on quitte la liste sur une voix sans audio
+  const mainVoice = useRef('helene')
   const [showAll, setShowAll] = useState(false)
   // régénération : réservée à l'administrateur, en deux temps (l'audio de toute la famille est refait)
   const [admin, setAdmin] = useState(false)
@@ -207,38 +223,40 @@ export function Listen(p: Props) {
     }
   }
 
-  // voix déjà choisie pour ce livre, puis état de la génération
-  useEffect(() => {
-    preferredVoice(p.bookId).then((v) => v && setVoice(v))
-  }, [p.bookId])
-
   useEffect(() => {
     if (p.open) refreshLocal()
     if (p.open) getMe().then((m) => setAdmin(!!m?.admin))
     if (!p.open) {
       setConfirmRegen(false)
+      setConfirmAdd(false)
       setSub(null)
     }
   }, [p.open])
 
+  // À l'ouverture seulement : la voix en cours d'écoute, sinon celle déjà choisie pour ce livre,
+  // sinon une voix dont l'audio existe (demandé depuis un autre appareil). Ne pas le refaire quand
+  // on touche une autre voix : elle serait aussitôt remplacée par celle en génération.
+  useEffect(() => {
+    if (!p.open) return
+    picked.current = false
+    let alive = true
+    Promise.all([preferredVoice(p.bookId), refresh()]).then(([pref, s]) => {
+      if (!alive || picked.current) return
+      const wanted = narr.current?.voice ?? pref ?? voiceRef.current
+      const existing = s ? (Object.keys(s).find((v) => s[v].sections.length) ?? generationQueue(s)[0] ?? Object.keys(s)[0]) : undefined
+      setVoice(s && !s[wanted] && existing ? existing : wanted)
+    })
+    return () => {
+      alive = false
+    }
+  }, [p.open, p.bookId])
+
+  // tant qu'une voix est en génération ou en attente, on suit la progression
   useEffect(() => {
     if (!p.open && !narr.current) return
-    refresh().then((s) => {
-      if (!s) return
-      // si l'audio existe déjà dans une autre voix (demandé depuis un autre appareil), on la reprend
-      if (!s[voice]) {
-        const existing = Object.keys(s)[0]
-        if (existing) setVoice(existing)
-      }
-    })
-    // tant que la génération avance, on suit sa progression
-    const busy = () => {
-      const st = statusRef.current?.[voiceRef.current]
-      return !!st && (st.state === 'queued' || st.state === 'running')
-    }
-    const t = window.setInterval(() => busy() && refresh(), 15000)
+    const t = window.setInterval(() => Object.values(statusRef.current ?? {}).some(isBusy) && refresh(), 15000)
     return () => window.clearInterval(t)
-  }, [p.open, p.bookId, voice, !!ns])
+  }, [p.open, p.bookId, !!ns])
 
   // arrêt propre en quittant le livre
   useEffect(
@@ -277,6 +295,7 @@ export function Listen(p: Props) {
   async function generate(regenerate = false) {
     stopPreview()
     setConfirmRegen(false)
+    setConfirmAdd(false)
     // l'audio de cette voix va être effacé : on arrête l'écoute en cours
     if (regenerate && narr.current?.voice === voice) stop()
     setError(null)
@@ -286,6 +305,8 @@ export function Listen(p: Props) {
       if (!sections.length) throw new Error('Aucun texte à lire dans ce livre.')
       setPrep('Envoi au serveur…')
       await requestAudio(p.bookId, voice, p.getStart().index, sections, regenerate)
+      // première voix du livre : c'est la sienne. Une voix ajoutée ne le devient qu'à l'écoute.
+      if (!others.length) await setPreferredVoice(p.bookId, voice)
       await refresh()
     } catch (e) {
       setError((e as Error).message)
@@ -296,6 +317,7 @@ export function Listen(p: Props) {
 
   async function listen() {
     if (!vs) return
+    setPreferredVoice(p.bookId, voice)
     narr.current?.destroy()
     const n = new Narrator(p.bookId, voice, vs, vs.jobCreatedAt)
     narr.current = n
@@ -350,6 +372,8 @@ export function Listen(p: Props) {
 
   const voices = VOICES.filter((v) => showAll || v.group !== 'other' || v.id === voice)
   const pct = vs ? Math.round((vs.done / Math.max(1, vs.total)) * 100) : 0
+  const queue = generationQueue(status ?? {})
+  const others = Object.keys(status ?? {}).filter((v) => v !== voice && status![v].state !== 'error')
   const startReady = vs ? vs.sections.length > 0 : false
   const playingVoice = narr.current?.voice ?? null
   const initial = (id: string) => voiceName(id).slice(0, 1)
@@ -359,22 +383,46 @@ export function Listen(p: Props) {
     <div class="voice-rows">
       {voices.map((v) => {
         const has = previews.includes(v.id) || v.id in previewDates
-        const ready = !!status?.[v.id]
+        const st = status?.[v.id]
+        const rank = queue.indexOf(v.id)
+        const label =
+          st?.state === 'running'
+            ? `Génération en cours : ${st.done} chapitre(s) sur ${st.total}`
+            : st?.state === 'queued'
+              ? rank > 0
+                ? `En file d'attente, après ${voiceName(queue[rank - 1])}`
+                : 'En attente du générateur…'
+              : st?.state === 'error'
+                ? 'La génération a échoué'
+                : v.id === playingVoice
+                  ? 'Voix actuelle'
+                  : st
+                    ? 'Audio prêt pour ce livre'
+                    : v.group === 'top'
+                      ? 'Recommandée pour la lecture'
+                      : v.group === 'good'
+                        ? 'Naturelle'
+                        : 'Autre voix'
         return (
           <div key={v.id} class={`voice-row ${voice === v.id ? 'on' : ''}`}>
-            <button class="voice-pick" aria-pressed={voice === v.id} onClick={() => setVoice(v.id)}>
+            <button class="voice-pick" aria-pressed={voice === v.id} onClick={() => pickVoice(v.id)}>
               <span class="avatar">{initial(v.id)}</span>
               <span>
                 <b>{v.name}</b>
-                <small>
-                  {v.id === playingVoice ? 'Voix actuelle' : ready ? 'Audio prêt pour ce livre' : v.group === 'top' ? 'Recommandée pour la lecture' : v.group === 'good' ? 'Naturelle' : 'Autre voix'}
-                </small>
+                <small class={st?.state === 'error' ? 'warn-text' : ''}>{label}</small>
               </span>
             </button>
             {has && (
               <button class={`extrait ${previewing === v.id ? 'on' : ''}`} onClick={() => playPreview(v.id)}>
                 <Icon name={previewing === v.id ? 'stop' : 'play'} /> Extrait
               </button>
+            )}
+            {isBusy(st) && (
+              <div class="gen-progress">
+                <div class="bar" role="progressbar" aria-label={`Génération de ${v.name}`} aria-valuemin={0} aria-valuemax={st!.total} aria-valuenow={st!.done}>
+                  <div style={{ width: `${Math.round((st!.done / Math.max(1, st!.total)) * 100)}%` }} />
+                </div>
+              </div>
             )}
           </div>
         )
@@ -416,7 +464,7 @@ export function Listen(p: Props) {
         <div class="bar">
           <div style={{ width: `${pct}%` }} />
         </div>
-        <span class="small">{vs.state === 'queued' ? 'En attente du générateur…' : `${vs.done} chapitre(s) prêt(s) sur ${vs.total}`}</span>
+        <span class="small">{vs.state === 'queued' ? (queue.indexOf(voice) > 0 ? `En file d'attente, après ${voiceName(queue[queue.indexOf(voice) - 1])}` : 'En attente du générateur…') : `${vs.done} chapitre(s) prêt(s) sur ${vs.total}`}</span>
       </div>
     ) : null)
 
@@ -452,8 +500,10 @@ export function Listen(p: Props) {
           <SubHeader
             title="Voix"
             onBack={() => {
-              // retour sans changer : on revient à la voix en cours d'écoute
+              // retour sans changer : on revient à la voix en cours d'écoute, ou à celle d'avant
+              setConfirmAdd(false)
               if (playingVoice) setVoice(playingVoice)
+              else if (!status?.[voice]) setVoice(mainVoice.current)
               setSub(null)
             }}
           />
@@ -469,12 +519,43 @@ export function Listen(p: Props) {
             </p>
           )}
           {voiceRows}
-          {vs ? (
-            <button class="btn-primary block" disabled={!startReady} onClick={listen}>
-              <Icon name="play" /> Écouter avec {voiceName(voice)}
+          {vs?.state === 'error' && !startReady ? (
+            <button class="btn-primary block" disabled={!!prep} onClick={() => generate()}>
+              {prep ?? `Relancer la génération avec ${voiceName(voice)}`}
             </button>
+          ) : vs ? (
+            <button class="btn-primary block" disabled={!startReady} onClick={listen}>
+              {startReady ? (
+                <>
+                  <Icon name="play" /> Écouter avec {voiceName(voice)}
+                </>
+              ) : (
+                `${voiceName(voice)} : premier chapitre pas encore prêt`
+              )}
+            </button>
+          ) : confirmAdd && !prep ? (
+            <div class="queue-box" role="alertdialog" aria-label="Ajouter une voix" ref={showBox}>
+              <p>
+                {existingLabel(status ?? {}, others, voiceName)}{' '}
+                {queue.length ? (
+                  <>
+                    Ajouter <b>{voiceName(voice)}</b> à la file d'attente ? La génération en cours continue.
+                  </>
+                ) : (
+                  <>
+                    Générer aussi ce livre avec <b>{voiceName(voice)}</b> ? L'audio existant est conservé.
+                  </>
+                )}
+              </p>
+              <div class="row-buttons">
+                <button onClick={() => setConfirmAdd(false)}>Annuler</button>
+                <button class="btn-primary" onClick={() => generate()}>
+                  {queue.length ? 'Ajouter' : 'Générer'}
+                </button>
+              </div>
+            </div>
           ) : (
-            <button class="btn-primary block" disabled={!!prep || !status} onClick={() => generate()}>
+            <button class="btn-primary block" disabled={!!prep || !status} onClick={() => (others.length ? setConfirmAdd(true) : generate())}>
               {prep ?? `Générer l'audio avec ${voiceName(voice)}`}
             </button>
           )}
@@ -493,7 +574,10 @@ export function Listen(p: Props) {
             <b>{voiceName(voice)}</b>
             <small>{p.title}</small>
           </span>
-          <button class="link-accent" onClick={() => setSub('voix')}>
+          <button class="link-accent" onClick={() => {
+              mainVoice.current = voice
+              setSub('voix')
+            }}>
             Changer de voix
           </button>
         </div>

@@ -27,6 +27,8 @@ export interface VoiceStatus {
   sections: { index: number; duration: number }[]
   indexes: number[]
   jobCreatedAt: number
+  /** remise en file après une erreur : prend rang à cette date */
+  queuedAt?: number
   error?: string | null
 }
 
@@ -72,7 +74,6 @@ export async function requestAudio(bookId: string, voice: string, start: number,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ start, sections, ...(regenerate ? { regenerate: true } : {}) }),
   })
-  await KV.set(`audioVoice:${bookId}`, voice)
 }
 
 export async function setPriority(bookId: string, voice: string, start: number) {
@@ -85,6 +86,8 @@ export async function setPriority(bookId: string, voice: string, start: number) 
   }).catch(() => {})
 }
 
+/** Voix à reprendre à la prochaine ouverture du livre. */
+export const setPreferredVoice = (bookId: string, voice: string) => KV.set(`audioVoice:${bookId}`, voice)
 export const preferredVoice = (bookId: string) => KV.get<string | null>(`audioVoice:${bookId}`, null)
 
 const pad = (n: number) => String(n).padStart(3, '0')
