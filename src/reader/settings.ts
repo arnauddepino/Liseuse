@@ -1,4 +1,4 @@
-import { textScaleRules } from '../foliate/text-scale.js'
+import { BASE_SIZE, harmonizedPercent, textScaleRules } from '../foliate/text-scale.js'
 import literataN from '@fontsource-variable/literata/files/literata-latin-wght-normal.woff2?url'
 import literataI from '@fontsource-variable/literata/files/literata-latin-wght-italic.woff2?url'
 import literataExtN from '@fontsource-variable/literata/files/literata-latin-ext-wght-normal.woff2?url'
@@ -136,8 +136,11 @@ const fontFaces = () => `
 /**
  * Feuilles de style injectées dans le livre. La première passe avant le CSS de l'éditeur,
  * la seconde après : on choisit selon « respecter la mise en page du livre ».
+ * `bodySize` : taille du corps du texte prévue par le livre (voir textBase.ts), ramenée à la même
+ * valeur pour tous, sauf si la mise en page de l'éditeur est demandée.
  */
-export function bookCSS(s: ReaderSettings): [string, string] {
+export function bookCSS(s: ReaderSettings, bodySize = BASE_SIZE): [string, string] {
+  const size = s.publisherStyles ? s.fontSize : harmonizedPercent(s.fontSize, bodySize)
   const t = THEMES[s.theme]
   const family = FONTS.find((f) => f.id === s.font)?.family ?? ''
   const imp = s.publisherStyles ? '' : ' !important'
@@ -146,7 +149,7 @@ ${fontFaces()}
 @namespace epub "http://www.idpf.org/2007/ops";
 html { color-scheme: ${t.dark ? 'dark' : 'light'}; }
 html, body { background: ${t.bg} !important; color: ${textColor(s)} !important; }
-${textScaleRules(s.fontSize)}
+${textScaleRules(size)}
 a:link, a:visited { color: ${t.link} !important; }
 pre { white-space: pre-wrap !important; }
 img, svg, video { max-width: 100%; height: auto; object-fit: contain; }

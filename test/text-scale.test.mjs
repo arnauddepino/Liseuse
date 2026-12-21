@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { scaleCSS, scaleHTML, textScaleRules } from '../src/foliate/text-scale.js'
+import { dominantSize, harmonizedPercent, scaleCSS, scaleHTML, textScaleRules } from '../src/foliate/text-scale.js'
 
 const x = (v) => `calc(${v} * var(--lirr-text-scale, 1))`
 
@@ -46,7 +46,22 @@ test('le réglage pilote la variable, et le lecteur branche bien la conversion',
   assert.match(textScaleRules(150), /body \{ font-size: 150% !important; --lirr-text-scale: 1\.5; \}/)
   assert.match(textScaleRules(150), /svg \{ --lirr-text-scale: 1; \}/)
   const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')
-  assert.match(src('reader/settings.ts'), /\$\{textScaleRules\(s\.fontSize\)\}/)
+  assert.match(src('reader/settings.ts'), /\$\{textScaleRules\(size\)\}/)
   assert.match(src('foliate/paginator.js'), /then\(data => scaleCSS\(data\)/)
   assert.match(src('foliate/paginator.js'), /then\(scaleHTML\)/)
+})
+
+test('un même réglage donne la même taille de texte dans tous les livres', () => {
+  for (const base of [10, 13, 13.6, 16, 18.7, 24])
+    assert.ok(Math.abs((base * harmonizedPercent(140, base)) / 100 - 22.4) < 0.01, `base ${base}`)
+  assert.equal(harmonizedPercent(140, 16), 140)
+  assert.equal(harmonizedPercent(100, 1), 250) // mesure aberrante : agrandissement limité
+})
+
+test('corps du texte : la taille qui couvre le plus de caractères', () => {
+  // beaucoup de notes courtes et de titres, mais le récit l'emporte
+  const notes = Array.from({ length: 50 }, () => [12, 80])
+  assert.equal(dominantSize([[28, 40], ...notes, [18.66, 9000], [18.7, 4000]]), 18.7)
+  assert.equal(dominantSize([[30, 60]]), 16) // livre d'images : pas assez de texte pour juger
+  assert.equal(dominantSize([]), 16)
 })

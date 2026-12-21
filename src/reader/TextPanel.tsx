@@ -139,7 +139,7 @@ export function TextPanel(props: {
           </div>
           <Switch
             label="Mise en page de l'éditeur"
-            hint="Polices et marges prévues par le livre"
+            hint="Polices, tailles et marges prévues par le livre"
             value={s.publisherStyles}
             onChange={(v) => up('publisherStyles', v)}
           />

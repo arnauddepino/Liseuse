@@ -52,3 +52,30 @@ export const scaleHTML = html => html
  */
 export const textScaleRules = percent => `body { font-size: ${percent}% !important; ${VAR}: ${percent / 100}; }
 svg { ${VAR}: 1; }`
+
+/** Taille de référence du corps du texte, en px : celle d'un livre qui n'en fixe aucune. */
+export const BASE_SIZE = 16
+
+/**
+ * Taille du corps du texte : celle qui couvre le plus de caractères, à partir de paires
+ * [taille en px, nombre de caractères]. Livre presque sans texte (images) : la référence.
+ */
+export const dominantSize = pairs => {
+    const count = new Map()
+    let total = 0
+    for (const [size, chars] of pairs) {
+        if (!(size > 0)) continue
+        const key = Math.round(size * 10) / 10
+        count.set(key, (count.get(key) ?? 0) + chars)
+        total += chars
+    }
+    if (total < 500) return BASE_SIZE
+    return [...count].reduce((a, b) => b[1] > a[1] ? b : a)[0]
+}
+
+/**
+ * Agrandissement à appliquer (en %) pour qu'un même réglage donne la même taille de texte dans
+ * tous les livres. Garde-fou : une mesure aberrante ne rend jamais un livre illisible.
+ */
+export const harmonizedPercent = (percent, base) =>
+    Math.round(percent * Math.min(2.5, Math.max(0.4, BASE_SIZE / base)) * 100) / 100
