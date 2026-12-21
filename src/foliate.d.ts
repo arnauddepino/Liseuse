@@ -4,6 +4,7 @@ declare module '*/foliate/view.js' {
     book: any
     renderer: any
     lastLocation: any
+    isFixedLayout: boolean
     history: any
     open(book: any): Promise<void>
     close(): void
@@ -53,4 +54,13 @@ declare module '*/foliate/progress.js' {
     init(o: { toc: unknown[]; ids: string[]; splitHref: (h: string) => unknown; getFragment: (doc: Document, id: string) => unknown }): Promise<void>
     getProgress(index: number, range?: Range): { label?: string; href?: string } | undefined
   }
+}
+
+declare module '*/foliate/text-scale.js' {
+  export const scaleCSS: (css: string) => string
+  export const scaleHTML: (html: string) => string
+  export const textScaleRules: (percent: number) => string
+  export const BASE_SIZE: number
+  export const dominantSize: (pairs: Iterable<[number, number]>) => number
+  export const harmonizedPercent: (percent: number, base: number) => number
 }

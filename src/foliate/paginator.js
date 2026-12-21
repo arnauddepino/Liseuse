@@ -1,3 +1,4 @@
+import { scaleCSS, scaleHTML } from './text-scale.js'
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 const debounce = (f, wait, immediate) => {
@@ -662,10 +663,15 @@ export class Paginator extends HTMLElement {
         this.bookDir = book.dir
         this.sections = book.sections
         book.transformTarget?.addEventListener('data', ({ detail }) => {
+            // Lirr : les tailles absolues suivent le réglage de taille du texte
+            if (['application/xhtml+xml', 'text/html'].includes(detail.type)) {
+                detail.data = Promise.resolve(detail.data).then(scaleHTML)
+                return
+            }
             if (detail.type !== 'text/css') return
             const w = innerWidth
             const h = innerHeight
-            detail.data = Promise.resolve(detail.data).then(data => data
+            detail.data = Promise.resolve(detail.data).then(data => scaleCSS(data)
                 // unprefix as most of the props are (only) supported unprefixed
                 .replace(/(?<=[{\s;])-epub-/gi, '')
                 // replace vw and vh as they cause problems with layout

@@ -25,6 +25,7 @@ import {
   type ReaderSettings,
   type TapAction,
 } from './settings'
+import { textBase } from './textBase'
 import { TextPanel } from './TextPanel'
 import { PlusPanel } from './PlusPanel'
 import { SidePanel, type PanelTab } from './SidePanel'
@@ -91,6 +92,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   // réglages communs à tous les livres, et réglages de texte propres à ce livre (s'il en a)
   const globalRef = useRef<ReaderSettings | null>(null)
   const bookStyleRef = useRef<BookStyle | null>(null)
+  // taille du corps du texte prévue par ce livre, mesurée à l'ouverture
+  const baseRef = useRef<number | undefined>(undefined)
   const [bookOnly, setBookOnly] = useState(false)
   const [record, setRecord] = useState<BookRecord | null>(null)
   const [loc, setLoc] = useState<Loc | null>(null)
@@ -163,7 +166,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     r.setAttribute('gap', `${clamp(((2 * s.marginH) / w) * 100, 0, 30).toFixed(2)}%`)
     if (s.animated) r.setAttribute('animated', '')
     else r.removeAttribute('animated')
-    r.setStyles?.(bookCSS(s))
+    r.setStyles?.(bookCSS(s, baseRef.current))
     view.style.setProperty('--overlayer-highlight-opacity', theme.dark ? '0.4' : '0.35')
     view.style.setProperty('--overlayer-highlight-blend-mode', theme.dark ? 'screen' : 'multiply')
   }, [])
@@ -561,6 +564,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
         setError(`Impossible d'ouvrir ce livre : ${(e as Error).message}`)
         return
       }
+      baseRef.current = view.isFixedLayout ? undefined : await textBase(bookId, view.book.sections)
+      if (cancelled) return
       view.addEventListener('relocate', onRelocate as EventListener)
       view.addEventListener('load', onLoad as EventListener)
       view.addEventListener('draw-annotation', onDraw as EventListener)
