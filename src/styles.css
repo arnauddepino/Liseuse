@@ -18,6 +18,8 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body, #app { margin: 0; height: 100%; }
+/* iOS, appli installée : rend à la page la hauteur de la barre d'état qu'iOS lui retire (voir immersive.ts) */
+html.ios-app { min-height: min(100lvh, calc(100% + env(safe-area-inset-top))); }
 body {
   font-family: var(--font-ui);
   background: var(--book-bg);
@@ -570,6 +572,14 @@ input, select, textarea { font: inherit; color: inherit; }
 .voice-pick b { font-size: 15px; }
 .voice-pick small { font-size: 12px; color: var(--book-fg-2); }
 .voice-row.on .avatar { background: var(--accent-fill); color: var(--on-accent); }
+.voice-row { flex-wrap: wrap; column-gap: 10px; row-gap: 0; }
+.voice-row .gen-progress { flex: 0 0 100%; padding: 0 0 12px 50px; }
+.voice-row .gen-progress .bar { margin: 0; }
+.voice-pick small.warn-text { color: var(--danger); }
+.queue-box { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent-fill) 12%, transparent); }
+.queue-box p { margin: 0; font-size: 14.5px; line-height: 1.45; }
+.queue-box .row-buttons > button { flex: 1; min-height: 44px; justify-content: center; white-space: nowrap; }
+.queue-box .row-buttons > button:not(.btn-primary) { border-radius: 999px; background: color-mix(in srgb, var(--book-fg) 8%, transparent); }
 .extrait { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 18px; font-size: 12.5px; border: 1px solid color-mix(in srgb, var(--book-fg) 22%, transparent); }
 .extrait.on { border-color: var(--accent-fill); color: var(--accent); }
 .btn-primary.block { display: flex; width: 100%; min-height: 48px; justify-content: center; }

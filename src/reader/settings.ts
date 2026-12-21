@@ -50,7 +50,7 @@ export interface ReaderSettings {
   audioCleanup: 'never' | 'finished'
 }
 
-export const DEFAULTS: ReaderSettings = {
+const BASE_DEFAULTS: ReaderSettings = {
   theme: 'sepia',
   font: 'literata',
   fontSize: 100,
@@ -84,6 +84,25 @@ export const DEFAULTS: ReaderSettings = {
   showTimeLeft: true,
   audioCleanup: 'never',
 }
+
+/** Téléphone : texte plus grand, marges fines, texte au contraste maximal et page sans barre d'infos. */
+export const PHONE_DEFAULTS: Partial<ReaderSettings> = {
+  fontSize: 140,
+  marginH: 12,
+  textContrast: 100,
+  showClock: false,
+  showBattery: false,
+  showChapter: false,
+  showPages: false,
+  showPercent: false,
+  showTimeLeft: false,
+}
+
+/** Écran tactile dont le petit côté fait moins de 600 px, dans les deux orientations : un téléphone, pas une tablette. */
+const isPhone = () => matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600
+
+/** Réglages de départ de cet appareil, aussi ceux de « Rétablir » et du double appui sur un curseur. */
+export const DEFAULTS: ReaderSettings = isPhone() ? { ...BASE_DEFAULTS, ...PHONE_DEFAULTS } : BASE_DEFAULTS
 
 export const THEMES: Record<ThemeId, { label: string; bg: string; fg: string; link: string; ui: string; dark: boolean }> = {
   day: { label: 'Jour', bg: '#FFFFFF', fg: '#1D1D1D', link: '#1F5FA8', ui: '#F3F2EF', dark: false },

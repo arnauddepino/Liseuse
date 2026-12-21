@@ -198,6 +198,8 @@ def ensure_previews(tts):
 
 
 def pending_jobs():
+    """Demandes à traiter : celle qu'un redémarrage a interrompue, puis les autres dans l'ordre d'arrivée."""
+    jobs = []
     for job_path in sorted(AUDIO_DIR.glob("*/*/job.json")):
         voice_dir = job_path.parent
         if voice_dir.name not in VOICES:
@@ -209,7 +211,12 @@ def pending_jobs():
         # terminé, ou en erreur (on ne réessaie qu'à la prochaine demande de l'appli)
         if st and st.get("jobCreatedAt") == job["createdAt"] and st.get("state") in ("done", "error"):
             continue
-        yield voice_dir, job
+        same = bool(st) and st.get("jobCreatedAt") == job["createdAt"]
+        running = same and st.get("state") == "running"
+        since = (st.get("queuedAt") if same else None) or job["createdAt"]
+        jobs.append((not running, since, str(voice_dir), voice_dir, job))
+    jobs.sort(key=lambda j: j[:3])
+    return [(voice_dir, job) for *_, voice_dir, job in jobs]
 
 
 def run_job(tts, voice_dir: Path, job: dict):

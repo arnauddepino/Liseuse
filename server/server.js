@@ -701,7 +701,7 @@ async function handleAudioRequest(req, res, bookId, voice, user) {
     // envoyé par une autre version de l'appli) : on reprend aussi la demande en place.
     const st = readJsonFile(join(dir, 'status.json'))
     if (st && st.jobCreatedAt === previous.createdAt && st.state === 'error')
-      writeAtomic(join(dir, 'status.json'), JSON.stringify({ ...st, state: 'queued', error: null }))
+      writeAtomic(join(dir, 'status.json'), JSON.stringify({ ...st, state: 'queued', error: null, queuedAt: Date.now() }))
   } else {
     const job = { voice, createdAt: Date.now(), sections }
     writeAtomic(join(dir, 'job.json'), JSON.stringify(job))
