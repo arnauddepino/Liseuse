@@ -1,3 +1,4 @@
+import { textScaleRules } from '../foliate/text-scale.js'
 import literataN from '@fontsource-variable/literata/files/literata-latin-wght-normal.woff2?url'
 import literataI from '@fontsource-variable/literata/files/literata-latin-wght-italic.woff2?url'
 import literataExtN from '@fontsource-variable/literata/files/literata-latin-ext-wght-normal.woff2?url'
@@ -145,7 +146,7 @@ ${fontFaces()}
 @namespace epub "http://www.idpf.org/2007/ops";
 html { color-scheme: ${t.dark ? 'dark' : 'light'}; }
 html, body { background: ${t.bg} !important; color: ${textColor(s)} !important; }
-body { font-size: ${s.fontSize}% !important; }
+${textScaleRules(s.fontSize)}
 a:link, a:visited { color: ${t.link} !important; }
 pre { white-space: pre-wrap !important; }
 img, svg, video { max-width: 100%; height: auto; object-fit: contain; }

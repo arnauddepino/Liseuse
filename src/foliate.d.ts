@@ -54,3 +54,9 @@ declare module '*/foliate/progress.js' {
     getProgress(index: number, range?: Range): { label?: string; href?: string } | undefined
   }
 }
+
+declare module '*/foliate/text-scale.js' {
+  export const scaleCSS: (css: string) => string
+  export const scaleHTML: (html: string) => string
+  export const textScaleRules: (percent: number) => string
+}
