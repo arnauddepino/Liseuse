@@ -8,7 +8,7 @@ const BOLD = [
   'battery-charging', 'skip-back', 'skip-forward', 'play', 'pause', 'stop',
   'magnifying-glass-minus', 'magnifying-glass-plus', 'plus', 'cloud-check', 'cloud-warning',
   'arrows-clockwise', 'x', 'warning', 'cloud', 'copy', 'share-network', 'trash', 'arrow-down', 'arrow-up', 'scroll', 'minus', 'caret-down', 'check', 'dots-three-vertical',
-  'hand-tap', 'info', 'columns', 'device-mobile', 'arrow-counter-clockwise', 'gear-six', 'dots-three', 'book-open', 'arrows-down-up', 'caret-left',
+  'hand-tap', 'info', 'columns', 'device-mobile', 'arrow-counter-clockwise', 'gear-six', 'dots-three', 'book-open', 'arrows-down-up', 'caret-left', 'arrow-u-up-left',
 ]
 const FILL = ['bookmark-simple', 'play']
 

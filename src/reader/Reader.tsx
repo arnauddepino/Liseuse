@@ -30,6 +30,8 @@ import { TextPanel } from './TextPanel'
 import { PlusPanel } from './PlusPanel'
 import { SidePanel, type PanelTab } from './SidePanel'
 import type { IconName } from '../ui/icons'
+import { blockOf, extractNote, isBacklink, noteRef, type Note } from './footnote'
+import { BackPill, NotePanel, type Origin } from './ReturnNav'
 import { AnnotationPopup, NoteEditor, SelectionPopup, type Selection } from './Popups'
 
 export interface Loc {
@@ -116,6 +118,29 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   const [band, setBand] = useState(getSafe().top)
   useEffect(() => onSafe((s) => setBand(s.top)), [])
   const [pdfOpen, setPdfOpen] = useState<{ start: number; labels: Map<number, string> } | null>(null)
+  // note de bas de page affichée sur place, et lien qui l'a ouverte
+  const [note, setNote] = useState<{ note: Note; href: string; mark?: string } | null>(null)
+  const noteOpen = useRef(false)
+  noteOpen.current = !!note
+  // positions quittées par un lien, le sommaire, la recherche… : la pastille ramène à la dernière
+  const [origins, setOriginsState] = useState<Origin[]>([])
+  const originsRef = useRef<Origin[]>([])
+  const setOrigins = (o: Origin[]) => {
+    originsRef.current = o
+    setOriginsState(o)
+  }
+  // lecture reprise après le saut : la pastille se réduit en bouton rond
+  const [away, setAwayState] = useState(false)
+  const awayRef = useRef(false)
+  const setAway = (v: boolean) => {
+    awayRef.current = v
+    setAwayState(v)
+  }
+  const jumping = useRef(0)
+  const landed = useRef<{ section: number; page: number } | null>(null)
+  // passage montré un instant après un saut
+  const flashCfi = useRef<string | null>(null)
+  const flashTimer = useRef<number>()
   // phrase en cours de lecture à voix haute (surlignée, les pages la suivent)
   const ttsCfi = useRef<string | null>(null)
   const [selection, setSelection] = useState<Selection | null>(null)
@@ -141,6 +166,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   useBackClose(!!dock, () => setDock(null))
   useBackClose(!!pdfOpen, () => setPdfOpen(null))
   useBackClose(!!activeAnn, () => setActiveAnn(null))
+  useBackClose(!!note, () => setNote(null))
   useBackClose(!!noteEdit, () => setNoteEdit(null))
   useBackClose(!!selection, () => {
     selection?.doc.getSelection()?.removeAllRanges()
@@ -302,6 +328,10 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     (x: number) => {
       const s = settingsRef.current
       if (!s) return
+      if (noteOpen.current) {
+        setNote(null)
+        return
+      }
       if (chromeRef.current || dockRef.current) {
         setChrome(false)
         setDock(null)
@@ -333,10 +363,137 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
   chromeRef.current = chrome
   dockRef.current = dock
 
-  const goTo = useCallback((target: unknown) => {
+  // ------------------------------------------------------------------ sauts et retour
+
+  const where = () => {
+    const r = viewRef.current?.renderer
+    return { section: r?.getContents?.()[0]?.index ?? 0, page: r?.page ?? 0 }
+  }
+
+  /** Montre un instant un passage (la note visée, ou la ligne retrouvée). */
+  const flash = async (cfi?: string) => {
+    const v = viewRef.current
+    if (!v) return
+    const clear = () => {
+      const c = flashCfi.current
+      flashCfi.current = null
+      if (c) v.deleteAnnotation({ value: c }).catch(() => {})
+    }
+    window.clearTimeout(flashTimer.current)
+    clear()
+    if (!cfi || annsRef.current.has(cfi) || cfi === ttsCfi.current) return
+    flashCfi.current = cfi
+    await v.addAnnotation({ value: cfi }).catch(() => {})
+    flashTimer.current = window.setTimeout(clear, 1600)
+  }
+
+  /** CFI du paragraphe qui contient un élément de la page affichée. */
+  const blockCfi = (el: Element | null | undefined) => {
+    const v = viewRef.current
+    const c = v?.renderer?.getContents?.().find((x: { doc: Document }) => x.doc === el?.ownerDocument)
+    if (!v || !c || !el) return undefined
+    const block = blockOf(el)
+    if ((block.textContent?.length ?? 0) > 3000) return undefined
+    // bornes posées dans le texte : sur l'élément lui-même, la CFI se réduirait à un point
+    const walker = el.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+    const first = walker.nextNode() as Text | null
+    if (!first) return undefined
+    let end = first
+    for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) end = n
+    const range = el.ownerDocument.createRange()
+    range.setStart(first, 0)
+    range.setEnd(end, end.length)
+    return v.getCFI(c.index, range)
+  }
+
+  /** Déplacement sans lecture : ne compte ni pour la vitesse de lecture, ni comme « lecture reprise ». */
+  const travel = async (move: () => Promise<unknown> | undefined) => {
+    const id = ++jumping.current
+    lastTurn.current = null
     userMoved.current = true
-    return viewRef.current?.goTo(target as never)
-  }, [])
+    landed.current = null
+    setAway(false)
+    try {
+      await move()
+    } finally {
+      if (id === jumping.current) landed.current = where()
+      lastTurn.current = null
+    }
+  }
+
+  /** Saut ailleurs dans le livre : la position quittée est retenue pour la pastille « Revenir ». */
+  const jump = async (move: () => Promise<unknown> | undefined, kind: Origin['kind'], mark?: string) => {
+    const l = locRef.current
+    const list = originsRef.current
+    const last = list[list.length - 1]
+    // la page qu'on quitte est enregistrée tout de suite, sans attendre le regroupement
+    flushPosition()
+    // sommaire, recherche ou curseur plusieurs fois de suite : on garde la page de départ
+    const same = kind === 'browse' && last?.kind === 'browse' && !awayRef.current
+    if (l?.cfi && !same)
+      setOrigins([...list, { cfi: l.cfi, section: l.sectionIndex, label: l.tocLabel, percent: l.fraction * 100, kind, mark }].slice(-20))
+    await travel(move)
+    // saut sur place (lien vers la page affichée) : rien à retrouver
+    const cur = originsRef.current[originsRef.current.length - 1]
+    if (cur && cur.cfi === locRef.current?.cfi) setOrigins(originsRef.current.slice(0, -1))
+  }
+
+  const goBack = async () => {
+    const list = originsRef.current
+    const o = list[list.length - 1]
+    if (!o) return
+    setOrigins(list.slice(0, -1))
+    await travel(() => viewRef.current?.goTo(o.cfi))
+    flash(o.mark)
+  }
+
+  const goTo = (target: unknown) => jump(() => viewRef.current?.goTo(target as never), 'browse')
+
+  const followLink = async (href: string, mark?: string) => {
+    setNote(null)
+    setChrome(false)
+    setDock(null)
+    let target: { index: number; anchor?: (doc: Document) => unknown } | undefined
+    await jump(async () => (target = await viewRef.current?.goTo(href)), 'link', mark)
+    const doc = viewRef.current?.renderer?.getContents?.().find((x: { index: number }) => x.index === target?.index)?.doc as Document | undefined
+    const el = doc && typeof target?.anchor === 'function' ? target.anchor(doc) : null
+    if (el && (el as Node).nodeType === 1 && (el as Element).textContent?.trim()) flash(blockCfi(el as Element))
+  }
+
+  /** Lien touché dans le livre : note affichée sur place si on la trouve, sinon saut avec retour. */
+  const onLink = async (e: CustomEvent) => {
+    e.preventDefault()
+    ignoreTapUntil.current = Date.now() + 400
+    const v = viewRef.current
+    const { a, href } = e.detail as { a: Element; href: string }
+    if (!v) return
+    const mark = blockCfi(a)
+    try {
+      const target = v.resolveNavigation(href)
+      if (isBacklink(a)) {
+        // numéro en tête de note : c'est le retour au texte d'où l'on vient
+        const o = originsRef.current[originsRef.current.length - 1]
+        if (o?.kind === 'link' && o.section === target?.index) return void goBack()
+      } else {
+        const kind = noteRef(a, (el) => /super|top|^\d/.test(el.ownerDocument.defaultView?.getComputedStyle(el).verticalAlign ?? ''))
+        const section = kind && target ? v.book.sections[target.index] : null
+        if (section?.createDocument) {
+          const doc: Document = await section.createDocument()
+          const el = target.anchor?.(doc)
+          const found = extractNote(a, kind === 'sure', el?.nodeType === 1 ? el : null, (h) => section.resolveHref?.(h) ?? h)
+          if (found) {
+            setChrome(false)
+            setDock(null)
+            setNote({ note: found, href, mark })
+            return
+          }
+        }
+      }
+    } catch {
+      // note illisible : on suit le lien
+    }
+    followLink(href, mark)
+  }
 
   // ------------------------------------------------------------------ lecture à voix haute
 
@@ -580,6 +737,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
         if (progress > 0) pullTimer.current = window.setTimeout(() => setPull(null), 700)
       }) as EventListener)
       view.addEventListener('create-overlay', () => drawAll())
+      view.addEventListener('link', (e: Event) => void onLinkRef.current(e as CustomEvent))
       view.addEventListener('external-link', (e: Event) => {
         e.preventDefault()
         window.open((e as CustomEvent).detail.a.href, '_blank', 'noopener')
@@ -607,6 +765,10 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     window.addEventListener('liseuse:synced', onSynced)
     return () => window.removeEventListener('liseuse:synced', onSynced)
   }, [missing, bookId])
+
+  const onLinkRef = useRef(onLink)
+  onLinkRef.current = onLink
+  useEffect(() => () => window.clearTimeout(flashTimer.current), [])
 
   const saveTimer = useRef<number>()
   // Enregistrement de position en attente (on regroupe les pages tournées rapidement)
@@ -678,8 +840,16 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
       setSelection(null)
       setActiveAnn(null)
     }
+    // on lit (ou on feuillette) là où le saut a mené : la pastille se fait discrète
+    const at = landed.current
+    if (at && !awayRef.current && originsRef.current.length) {
+      const here = where()
+      if (here.section !== at.section || here.page !== at.page) setAway(true)
+    }
     window.clearTimeout(saveTimer.current)
     if (!userMoved.current) return
+    // simple aller-retour vers une note : la position de lecture enregistrée reste celle du texte
+    if (originsRef.current[originsRef.current.length - 1]?.kind === 'link' && !awayRef.current) return
     setRemotePos(null)
     pendingSave.current = () => {
       if (!l.cfi) return
@@ -693,6 +863,10 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
     const { draw, annotation } = e.detail
     if (annotation.value === ttsCfi.current && !annsRef.current.has(annotation.value)) {
       draw(Overlayer.highlight, { color: 'rgba(80, 145, 235, 0.45)' })
+      return
+    }
+    if (annotation.value === flashCfi.current && !annsRef.current.has(annotation.value)) {
+      draw(Overlayer.highlight, { color: '#FF700F' })
       return
     }
     const a = annsRef.current.get(annotation.value)
@@ -1017,6 +1191,7 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
           setActiveAnn(null)
           setChrome(false)
           setDock(null)
+          setNote(null)
           setSelection(null)
           e.preventDefault()
           return
@@ -1260,8 +1435,8 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
                 step={0.0005}
                 value={loc?.fraction ?? 0}
                 onChange={(e) => {
-                  userMoved.current = true
-                  viewRef.current?.goToFraction(parseFloat((e.target as HTMLInputElement).value))
+                  const f = parseFloat((e.target as HTMLInputElement).value)
+                  jump(() => viewRef.current?.goToFraction(f), 'browse')
                 }}
               />
               <button
@@ -1305,10 +1480,27 @@ export function Reader({ bookId, onClose }: { bookId: string; onClose: () => voi
             setChrome(true)
             setDock('ecoute')
           }}
-          menuShown={chrome || !!dock}
+          menuShown={chrome || !!dock || !!note}
           getStart={getListenStart}
           compare={CFI.compare}
           onUnit={onUnit}
+        />
+      )}
+
+      {origins.length > 0 && !dock && !note && !pdfOpen && (
+        <BackPill origin={origins[origins.length - 1]} mini={away} onBack={goBack} onStay={() => setOrigins([])} />
+      )}
+
+      {note && s && (
+        <NotePanel
+          note={note.note}
+          settings={s}
+          onLink={(href) => {
+            if (viewRef.current?.book?.isExternal?.(href)) window.open(href, '_blank', 'noopener')
+            else followLink(href, note.mark)
+          }}
+          onOpen={() => followLink(note.href, note.mark)}
+          onClose={() => setNote(null)}
         />
       )}
 

@@ -141,7 +141,7 @@ export const HIGHLIGHT_COLORS: Record<string, { label: string; color: string }> 
 
 const abs = (u: string) => new URL(u, location.href).href
 
-const fontFaces = () => `
+export const fontFaces = () => `
 @font-face { font-family: 'Literata Liseuse'; font-style: normal; font-weight: 200 900; src: url(${abs(literataN)}) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: 'Literata Liseuse'; font-style: normal; font-weight: 200 900; src: url(${abs(literataExtN)}) format('woff2'); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 @font-face { font-family: 'Literata Liseuse'; font-style: italic; font-weight: 200 900; src: url(${abs(literataI)}) format('woff2'); }
@@ -174,6 +174,9 @@ pre { white-space: pre-wrap !important; }
 img, svg, video { max-width: 100%; height: auto; object-fit: contain; }
 ${t.dark ? 'img { filter: brightness(0.85); }' : ''}
 aside[epub|type~="endnote"], aside[epub|type~="footnote"], aside[epub|type~="note"], aside[epub|type~="rearnote"] { display: none; }
+/* appels de note : zone à toucher plus large que le petit chiffre */
+sup > a[href], a[href] > sup, a[epub|type~="noteref"] { position: relative; }
+sup > a[href]::after, a[href] > sup::after, a[epub|type~="noteref"]:not(:has(sup)):not(sup > a)::after { content: ''; position: absolute; inset: -14px -10px; }
 ::selection { background: ${t.dark ? 'rgba(217,178,106,0.45)' : 'rgba(140,90,20,0.25)'}; }
 `
   const layout = `
