@@ -647,3 +647,28 @@ input, select, textarea { font: inherit; color: inherit; }
 .tile { padding: 12px 10px; }
 .tile b { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .tile > span { min-width: 0; max-width: 100%; }
+
+/* Retour après un lien : pastille « Revenir », et note affichée sur place */
+.back-pill {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom)) + 20px); z-index: 22;
+  display: flex; align-items: center; gap: 4px; height: 56px; width: max-content; max-width: calc(100% - 24px); padding: 6px; border-radius: 28px;
+  background: var(--book-ui); color: var(--book-fg); box-shadow: 0 4px 20px rgb(0 0 0 / 0.28); animation: fade 0.18s ease;
+}
+.back-go { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 22px; background: var(--accent-fill); color: var(--on-accent); font-weight: 600; font-size: 15px; }
+.back-go .ico { font-size: 20px; }
+.back-where { min-width: 0; display: flex; gap: 8px; padding: 0 2px 0 8px; font-size: 13.5px; }
+.back-where span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--book-fg-2); }
+.back-where b { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.back-x { flex: none; width: 44px; height: 44px; display: grid; place-items: center; font-size: 17px; color: var(--book-fg-2); }
+.back-pill.mini { left: auto; right: max(14px, env(safe-area-inset-right)); transform: none; padding: 4px; }
+.back-pill.mini .back-go { width: 48px; height: 48px; padding: 0; justify-content: center; border-radius: 50%; }
+/* au-dessus du mini-lecteur audio, de la barre de défilement automatique ou du menu ouvert */
+.reader:has(.mini-player) .back-pill, .reader:has(.auto-bar) .back-pill { bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom)) + 96px); }
+.reader:has(.chrome-bottom) .back-pill { bottom: calc(var(--toolbar-h) + 62px); }
+.reader:has(.back-pill) .pull-hint.bottom { bottom: calc(var(--safe-bottom, 0px) + 90px); }
+.note-dock { bottom: 0; max-height: 45%; padding-bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom)) + 14px); position: absolute; }
+.note-head { display: flex; align-items: center; position: sticky; top: 0; margin: 0 -12px 0 0; padding-top: 8px; background: var(--book-ui); }
+.note-head h3 { flex: 1; margin: 0; font-size: 17px; font-weight: 600; }
+.note-text { line-height: 1.5; overflow-wrap: anywhere; padding-bottom: 6px; }
+.note-text div + div { margin-top: 0.5em; }
+.note-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; text-align: left; }
